@@ -7,7 +7,7 @@ class EruriDownloader < Formula
   version "0.1.0"
   license "MIT"
   url "https://github.com/djk0224/eruri/releases/download/v0.1.0/eruri-downloader-0.1.0.tar.gz"
-  sha256 "f3e92ce3195a676145003a63ec20780bbb658a0c7865128e6f3820dfb38d422a"
+  sha256 "f6da44a06a2f79dc6ae8bfd6e399f0730effe0951f357092c4b433a6a53ee8ea"
 
   depends_on "go" => :build
   depends_on "ffmpeg"
