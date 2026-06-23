@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -ne 1 ]; then
+  echo "Usage: eruri-downloader-native-install <chrome-extension-id>" >&2
+  echo "Find the ID at chrome://extensions (Developer mode)." >&2
+  exit 1
+fi
+
+if ! command -v brew >/dev/null 2>&1; then
+  echo "Homebrew is required." >&2
+  exit 1
+fi
+
+PREFIX="$(brew --prefix eruri-downloader 2>/dev/null || true)"
+if [ -z "$PREFIX" ] || [ ! -d "$PREFIX" ]; then
+  echo "eruri-downloader formula is not installed." >&2
+  echo "Run: brew tap djk0224/eruri-downloader https://github.com/djk0224/homebrew-eruri-downloader && brew install eruri-downloader" >&2
+  exit 1
+fi
+
+EXTENSION_ID="$1"
+HELPER_INTERNAL="$PREFIX/bin/eruri-downloader-helper-internal"
+LAUNCHER="$PREFIX/libexec/launcher.sh"
+FFMPEG_PATH="$(brew --prefix ffmpeg)/bin/ffmpeg"
+MANIFEST_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
+MANIFEST_PATH="$MANIFEST_DIR/com.eruri.downloader.json"
+
+if [ ! -x "$HELPER_INTERNAL" ]; then
+  echo "Helper binary not found: $HELPER_INTERNAL" >&2
+  exit 1
+fi
+
+if [ ! -x "$FFMPEG_PATH" ]; then
+  echo "ffmpeg not found. Install with: brew install ffmpeg" >&2
+  exit 1
+fi
+
+if [ ! -x "$LAUNCHER" ]; then
+  echo "Launcher script not found: $LAUNCHER" >&2
+  exit 1
+fi
+
+mkdir -p "$MANIFEST_DIR"
+
+cat > "$MANIFEST_PATH" <<EOF
+{
+  "name": "com.eruri.downloader",
+  "description": "Eruri Downloader native helper",
+  "path": "$LAUNCHER",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://$EXTENSION_ID/"
+  ]
+}
+EOF
+
+echo "Installed native host manifest:"
+echo "  $MANIFEST_PATH"
+echo "Helper launcher:"
+echo "  $LAUNCHER"
+echo "ffmpeg (Homebrew):"
+echo "  $FFMPEG_PATH"
+echo
+echo "Next: quit Chrome completely, reopen, reload the extension, then run:"
+echo "  eruri-downloader-verify"

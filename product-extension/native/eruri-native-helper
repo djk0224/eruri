@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+export ERURI_FFMPEG_PATH="/opt/homebrew/bin/ffmpeg"
+exec "/opt/homebrew/bin/node" "/Users/kwackdongju/github/eruri/product-extension/native/eruri-native-helper.js"

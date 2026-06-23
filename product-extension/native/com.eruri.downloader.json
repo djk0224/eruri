@@ -1,0 +1,9 @@
+{
+  "name": "com.eruri.downloader",
+  "description": "Eruri Downloader native helper for ffmpeg HLS downloads",
+  "path": "__WRAPPER_PATH__",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://__EXTENSION_ID__/"
+  ]
+}

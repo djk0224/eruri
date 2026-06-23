@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Eruri Lecture Downloader",
+  "version": "0.1.0",
+  "description": "Download selected Eruri lecture videos, subtitles, transcripts, and materials by week.",
+  "permissions": [
+    "activeTab",
+    "downloads",
+    "nativeMessaging",
+    "scripting",
+    "storage",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "https://eruri.kangwon.ac.kr/*",
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "Eruri Downloader"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://eruri.kangwon.ac.kr/*"
+      ],
+      "js": [
+        "src/content/diagnostic.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

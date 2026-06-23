@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Eruri Lecture Collector MVP",
+  "version": "0.1.0",
+  "description": "Phase 1 diagnostic collector for lecture videos and Korean transcript/subtitle exports.",
+  "permissions": [
+    "activeTab",
+    "downloads",
+    "nativeMessaging",
+    "scripting",
+    "storage",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "https://eruri.kangwon.ac.kr/*",
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "Eruri Collector"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://eruri.kangwon.ac.kr/*"
+      ],
+      "js": [
+        "src/content/diagnostic.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

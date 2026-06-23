@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Eruri Downloader</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="header-main">
+          <p class="header-brand">Eruri Downloader</p>
+          <h1 id="courseTitle">강의 다운로드</h1>
+        </div>
+        <span id="status">대기 중</span>
+      </header>
+
+      <section class="actions">
+        <button id="scanPage" type="button">다운로드 리스트 생성</button>
+        <button id="exportQuizReview" type="button" class="secondary wide" hidden>퀴즈 답안 MD 저장</button>
+        <button id="exportAssign" type="button" class="secondary wide" hidden>과제 저장</button>
+      </section>
+
+      <section>
+        <h2>다운로드 리스트</h2>
+        <div id="summary" class="summary">아직 다운로드 리스트가 없습니다.</div>
+      </section>
+
+      <section id="weekSelectorSection" hidden>
+        <div class="section-head">
+          <h2>다운로드 주차 선택</h2>
+          <div class="mini-actions">
+            <button id="selectAllWeeks" type="button" class="compact secondary">전체</button>
+            <button id="clearWeeks" type="button" class="compact secondary">해제</button>
+          </div>
+        </div>
+        <div id="weekList" class="week-list"></div>
+        <button id="runSelectedDownloads" type="button" class="wide primary">선택 다운로드 실행</button>
+        <button id="cancelDownloads" type="button" class="wide danger" hidden>다운로드 취소</button>
+        <div id="runStatus" class="run-status" hidden></div>
+        <div id="failedItems" class="failed-items" hidden></div>
+      </section>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
