@@ -29,6 +29,7 @@ class EruriDownloader < Formula
 
     (share / "eruri-downloader" / "extension").install Dir[
       root / "manifest.json",
+      root / "icons",
       root / "src"
     ]
 

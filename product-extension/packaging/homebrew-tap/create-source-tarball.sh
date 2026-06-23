@@ -25,6 +25,7 @@ mkdir -p "$STAGE_ROOT"
 tar -C "$PRODUCT_ROOT" \
   -cf - \
   manifest.json \
+  icons \
   src \
   helper-go \
   packaging/homebrew-tap/bin \

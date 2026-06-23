@@ -16,6 +16,9 @@ echo "== Verify production install scripts =="
 for script in \
   "install.bat" \
   "INSTALL-WINDOWS.md" \
+  "icons/icon32.png" \
+  "icons/icon48.png" \
+  "icons/icon128.png" \
   "native/install-helper-mac.sh" \
   "native/install-helper-windows.ps1" \
   "native/verify-install-mac.sh" \
