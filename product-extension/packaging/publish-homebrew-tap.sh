@@ -22,10 +22,12 @@ if ! gh repo view "${GITHUB_OWNER}/${GITHUB_TAP_REPO}" >/dev/null 2>&1; then
   gh repo create "${GITHUB_OWNER}/${GITHUB_TAP_REPO}" --public --description "Homebrew tap for Eruri Lecture Downloader"
 fi
 
-git clone --depth 1 "https://github.com/${GITHUB_OWNER}/${GITHUB_TAP_REPO}.git" "$WORK_DIR/tap" 2>/dev/null || {
+TAP_REMOTE="git@github.com:${GITHUB_OWNER}/${GITHUB_TAP_REPO}.git"
+
+git clone --depth 1 "$TAP_REMOTE" "$WORK_DIR/tap" 2>/dev/null || {
   mkdir -p "$WORK_DIR/tap"
   git -C "$WORK_DIR/tap" init -q
-  git -C "$WORK_DIR/tap" remote add origin "git@github.com:${GITHUB_OWNER}/${GITHUB_TAP_REPO}.git"
+  git -C "$WORK_DIR/tap" remote add origin "$TAP_REMOTE"
 }
 
 mkdir -p "$WORK_DIR/tap/Formula"

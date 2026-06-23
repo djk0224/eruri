@@ -38,7 +38,7 @@ brew install eruri-downloader
 1. `eruri` / `homebrew-eruri-downloader` GitHub repo 확인·생성
 2. Homebrew 소스 tarball 빌드
 3. `v<manifest.version>` GitHub Release 업로드
-4. tap repo의 `Formula/eruri-downloader.rb` 갱신·push
+4. tap repo의 `Formula/eruri-downloader.rb` 갱신·push (SSH: `git@github.com:djk0224/homebrew-eruri-downloader.git`)
 
 태그로 CI 배포:
 
