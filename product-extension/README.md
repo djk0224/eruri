@@ -18,7 +18,7 @@
 5. `https://eruri.kangwon.ac.kr/` 에 로그인합니다.
 6. 강의 **홈(주차 목록) 페이지**를 연 뒤 **다운로드 리스트 생성** 을 클릭합니다.
 
-배포 zip을 푼 경우, zip 루트나 repo 루트가 아니라 **안쪽 `product-extension` 폴더**를 로드해야 합니다.
+배포 zip을 푼 경우, **zip을 푼 폴더**(`manifest.json`이 있는 루트)를 Load unpacked 하면 됩니다. repo 전체를 클론한 경우에는 **`product-extension` 폴더**를 선택하세요.
 
 ## 클린 설치 경로
 
@@ -42,9 +42,15 @@ brew install eruri-downloader
 
 또는 `git tag v0.1.0 && git push origin v0.1.0` 으로 CI release를 트리거합니다.
 
-### 수동 / zip 배포 경로
+### Windows (GitHub Release zip, 권장)
 
-배포용 native installer는 Go helper와 번들 `ffmpeg`를 고정 경로에 복사합니다.
+1. [GitHub Releases](https://github.com/djk0224/eruri/releases/latest)에서 `eruri-lecture-downloader-product.zip` 다운로드
+2. 압축 해제 → `chrome://extensions` 에서 **압축을 푼 폴더** Load unpacked
+3. **`install.bat`** 실행 → Extension ID 입력
+
+자세한 절차·문제 해결: [`INSTALL-WINDOWS.md`](INSTALL-WINDOWS.md)
+
+### 수동 / zip 배포 경로 (개발·macOS zip)
 
 ```text
 Chrome 확장 루트:     product-extension/
@@ -119,8 +125,12 @@ zip에 `dist/helper/windows-x64/ffmpeg.exe` 가 없으면 Windows native 설치�
 
 ### Windows
 
+**배포 zip 사용자:** [`INSTALL-WINDOWS.md`](INSTALL-WINDOWS.md) — `install.bat` 실행.
+
+**수동 (PowerShell):**
+
 1. Chrome에 확장을 로드하고 Extension ID를 복습니다.
-2. PowerShell에서 `product-extension` 폴더로 이동:
+2. 압축을 푼 폴더(또는 `product-extension`)에서:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass

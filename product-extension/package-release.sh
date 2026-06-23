@@ -14,6 +14,8 @@ echo "== Verify bundled ffmpeg assets =="
 echo
 echo "== Verify production install scripts =="
 for script in \
+  "install.bat" \
+  "INSTALL-WINDOWS.md" \
   "native/install-helper-mac.sh" \
   "native/install-helper-windows.ps1" \
   "native/verify-install-mac.sh" \
@@ -65,7 +67,18 @@ echo "$ZIP_LISTING" | grep -F 'native/install-helper-windows.ps1' >/dev/null || 
   exit 1
 }
 
+echo "$ZIP_LISTING" | grep -F 'install.bat' >/dev/null || {
+  echo "Release zip is missing install.bat." >&2
+  exit 1
+}
+
+echo "$ZIP_LISTING" | grep -F 'INSTALL-WINDOWS.md' >/dev/null || {
+  echo "Release zip is missing INSTALL-WINDOWS.md." >&2
+  exit 1
+}
+
 echo "[OK] Release zip contains helper + ffmpeg + production installers"
 echo
 echo "Ship $ZIP_NAME to users."
-echo "Users should unzip, load product-extension in Chrome, then run install-helper for their OS."
+echo "Windows: unzip, load extension folder in Chrome, run install.bat"
+echo "macOS: use Homebrew tap or native/install-helper-mac.sh"

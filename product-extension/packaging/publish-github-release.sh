@@ -80,6 +80,14 @@ else
     --repo "${GITHUB_OWNER}/${GITHUB_REPO}" \
     --title "Eruri Lecture Downloader $VERSION" \
     --notes "$(cat <<EOF
+## Windows
+
+1. Download \`eruri-lecture-downloader-product.zip\`
+2. Unzip, load the folder in Chrome (Load unpacked)
+3. Run \`install.bat\` and paste your Extension ID
+
+See \`INSTALL-WINDOWS.md\` inside the zip.
+
 ## macOS (Homebrew)
 
 \`\`\`bash
