@@ -289,7 +289,7 @@
           type: classifyActivity(url),
           title,
           week: normalizeInferredWeek(inferWeekFromContext(node, label, title)),
-          status: inferStatus(label),
+          status: inferStatus(textOf(node)),
           duration: inferDuration(label),
           url,
           selector: selectorFor(node)
@@ -298,7 +298,17 @@
       .filter(Boolean);
   }
 
+  // Activity links on the weekly view wrap the name in .activityname next to
+  // screen-reader text ("활동 … 선택") and the play time; read the name itself.
   function linkLabel(node) {
+    const name = node.querySelector?.(".activityname, .instancename");
+    if (name) {
+      const clone = name.cloneNode(true);
+      clone.querySelectorAll(".accesshide, .sr-only").forEach((hidden) => hidden.remove());
+      const title = textOf(clone);
+      const playtime = textOf(node.querySelector(".text-playtime"));
+      if (title) return playtime ? `${title} ${playtime}` : title;
+    }
     return textOf(node)
       || node.getAttribute("title")
       || node.getAttribute("aria-label")
