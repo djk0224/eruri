@@ -14,6 +14,7 @@ import {
   extensionFromDisposition,
   extensionFromContentType,
   sanitizeFilename,
+  parseFolderFileLinks,
   unique
 } from "./lib/paths.js";
 import { downloadAssignSubmissionFile, downloadAssign } from "./assign.js";
@@ -238,6 +239,9 @@ export async function downloadMaterial(activity) {
   if (/\/mod\/ubfile\//i.test(url)) {
     return downloadUbfileMaterial(activity);
   }
+  if (/\/mod\/folder\/view\.php/i.test(url)) {
+    return downloadFolderMaterial(activity);
+  }
 
   assertNotCancelled();
   await updateActivityProgress(activity, { label: "학습자료 다운로드 중", percent: 20, indeterminate: true });
@@ -249,6 +253,48 @@ export async function downloadMaterial(activity) {
     ok: true,
     kind: "material",
     ...file,
+    finishedAt: new Date().toISOString()
+  };
+}
+
+// A folder activity: every file it lists goes into the week folder (keeping any
+// subfolders the course folder has).
+export async function downloadFolderMaterial(activity) {
+  assertNotCancelled();
+  await updateActivityProgress(activity, { label: "폴더 파일 목록 읽는 중", percent: 10, indeterminate: true });
+  const pageUrl = normalizeDownloadUrl(activity.url);
+  const response = await fetch(pageUrl, { credentials: "include" });
+  if (!response.ok) throw new Error(`폴더를 열지 못했어요 (${response.status})`);
+  const files = parseFolderFileLinks(await response.text(), pageUrl);
+  if (!files.length) throw new Error("폴더에 받을 파일이 없어요.");
+
+  const folderPath = await buildMaterialFolderPath(activity);
+  const saved = [];
+  for (const [index, file] of files.entries()) {
+    assertNotCancelled();
+    await updateActivityProgress(activity, {
+      label: `폴더 파일 받는 중 (${index + 1}/${files.length})`,
+      percent: 15 + (80 * index) / files.length,
+      indeterminate: false
+    });
+    const filename = `${folderPath}/${file.relativePath}`;
+    queueExplicitDownloadFilename(filename);
+    const downloadId = await chrome.downloads.download({
+      url: file.url,
+      filename,
+      saveAs: false,
+      conflictAction: "uniquify"
+    });
+    await waitForDownloadComplete(downloadId);
+    saved.push({ downloadId, filename });
+  }
+
+  return {
+    activity,
+    ok: true,
+    kind: "material",
+    method: "folder",
+    files: saved,
     finishedAt: new Date().toISOString()
   };
 }

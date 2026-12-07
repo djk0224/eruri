@@ -327,3 +327,35 @@ export function groupActivitiesByWeek(activities) {
   }
   return Array.from(byWeek.values()).sort((a, b) => (a.week || 999) - (b.week || 999));
 }
+
+// Files listed on a Moodle folder page (mod/folder/view.php): their download URLs
+// and their paths inside the folder. Plain-text parsing: the service worker has no
+// DOMParser.
+export function parseFolderFileLinks(html, baseUrl) {
+  const files = new Map();
+  for (const match of String(html || "").matchAll(/href="([^"]*pluginfile\.php[^"]*\/mod_folder\/content\/[^"]*)"/gi)) {
+    let url;
+    try {
+      url = new URL(match[1].replace(/&amp;/g, "&"), baseUrl);
+    } catch {
+      continue;
+    }
+    const inside = url.pathname.split(/\/mod_folder\/content\/\d+\//)[1];
+    if (!inside) continue;
+    const relativePath = inside
+      .split("/")
+      .filter(Boolean)
+      .map((part) => {
+        try {
+          return sanitizePathPart(decodeURIComponent(part));
+        } catch {
+          return sanitizePathPart(part);
+        }
+      })
+      .join("/");
+    url.searchParams.delete("forcedownload");
+    const key = url.origin + url.pathname;
+    if (relativePath && !files.has(key)) files.set(key, { url: url.href, relativePath });
+  }
+  return [...files.values()];
+}

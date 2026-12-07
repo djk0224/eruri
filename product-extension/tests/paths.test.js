@@ -11,6 +11,7 @@ import {
   filenameFromDisposition,
   formatWeekFolder,
   buildCourseRoot,
+  parseFolderFileLinks,
   courseRootForDiagnostic,
   resolveTermLabel,
   subtitleNotePath,
@@ -187,4 +188,24 @@ test("groupActivitiesByWeek sorts weeks and puts unknown weeks last", () => {
   ]);
   assert.deepEqual(groups.map((g) => g.title), ["01주차", "03주차", "미분류"]);
   assert.equal(groups[1].activities.length, 2);
+});
+
+test("parseFolderFileLinks lists a folder's files with their paths inside it", () => {
+  const base = "https://eruri.kangwon.ac.kr/mod/folder/view.php?id=10";
+  const html = `
+    <a href="https://eruri.kangwon.ac.kr/pluginfile.php/55/mod_folder/content/0/AI%EC%9C%B5%ED%95%A9-W01_S1(%ED%99%94).pdf?forcedownload=1">AI융합-W01_S1(화).pdf</a>
+    <a href="https://eruri.kangwon.ac.kr/pluginfile.php/55/mod_folder/content/0/AI%EC%9C%B5%ED%95%A9-W01_S1(%ED%99%94).pdf">again</a>
+    <a href="/pluginfile.php/55/mod_folder/content/0/%EC%8B%A4%EC%8A%B5/data%3Av1.csv?forcedownload=1&amp;x=1">data</a>
+    <a href="https://eruri.kangwon.ac.kr/pluginfile.php/55/mod_page/content/1/other.pdf">not a folder file</a>`;
+  assert.deepEqual(parseFolderFileLinks(html, base), [
+    {
+      url: "https://eruri.kangwon.ac.kr/pluginfile.php/55/mod_folder/content/0/AI%EC%9C%B5%ED%95%A9-W01_S1(%ED%99%94).pdf",
+      relativePath: "AI융합-W01_S1(화).pdf"
+    },
+    {
+      url: "https://eruri.kangwon.ac.kr/pluginfile.php/55/mod_folder/content/0/%EC%8B%A4%EC%8A%B5/data%3Av1.csv?x=1",
+      relativePath: "실습/data_v1.csv"
+    }
+  ]);
+  assert.deepEqual(parseFolderFileLinks("<p>empty</p>", base), []);
 });
