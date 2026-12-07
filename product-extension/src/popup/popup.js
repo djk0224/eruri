@@ -1,85 +1,83 @@
-// Popup: builds the week list from the last course-home scan, keeps the selection
-// across popup openings, and shows the running download in a dock at the bottom.
+// Popup: the course's weeks as a syllabus-style list (week number on the left, items on
+// the right), a filter by kind, and a dock that holds the download button, then the
+// running download, then its result.
 
 const ERURI_HOME = "https://eruri.kangwon.ac.kr/";
 const SELECTION_KEY = "popupSelection";
 const DISMISSED_RUN_KEY = "popupDismissedRun";
-const COLLAPSED_KEY = "popupCollapsedWeeks";
-const EXPAND_ALL_LIMIT = 30;
 
-const TYPE_INFO = {
-  vod: { label: "영상", icon: '<path d="M8.5 6.5v11l9-5.5z"/>' },
-  material: { label: "자료", icon: '<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/>' },
-  quiz: { label: "시험", icon: '<path d="M9 11.5l2.2 2.2L15.5 9"/><rect x="4.5" y="4.5" width="15" height="15" rx="3"/>' },
-  assign: { label: "과제", icon: '<path d="M5 19l1-4L15.5 5.5l3 3L9 18z"/><path d="M13.5 7.5l3 3"/>' }
+const KINDS = {
+  vod: "영상",
+  material: "자료",
+  quiz: "시험",
+  assign: "과제"
 };
-const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-const ALERT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.5v6M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>';
-const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>';
-const CHEVRON_ICON = '<svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const ALERT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v6.5M12 17v.5"/></svg>';
+const STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/></svg>';
 
 const $ = (selector) => document.querySelector(selector);
-const nodes = {
+const ui = {
   courseTitle: $("#courseTitle"),
   listMeta: $("#listMeta"),
   rescan: $("#rescan"),
-  notice: $("#notice"),
   pageActions: $("#pageActions"),
   exportQuizReview: $("#exportQuizReview"),
   exportAssign: $("#exportAssign"),
+  listView: $("#listView"),
+  filter: $("#filter"),
+  selectVisible: $("#selectVisible"),
+  weekList: $("#weekList"),
   emptyState: $("#emptyState"),
   emptyTitle: $("#emptyTitle"),
   emptyText: $("#emptyText"),
   emptyAction: $("#emptyAction"),
-  listView: $("#listView"),
-  quickSelect: $("#quickSelect"),
-  clearSelection: $("#clearSelection"),
-  weekList: $("#weekList"),
   dock: $("#dock"),
   selectionBar: $("#selectionBar"),
-  selectedCount: $("#selectedCount"),
-  selectedBreakdown: $("#selectedBreakdown"),
+  selectedSummary: $("#selectedSummary"),
+  clearSelection: $("#clearSelection"),
   runButton: $("#runSelectedDownloads"),
+  dockHint: $("#dockHint"),
   runPanel: $("#runPanel"),
-  dockHint: $("#dockHint")
+  toast: $("#toast")
 };
 
 const view = {
   state: null,
   activeTab: null,
   listKey: "",
-  activities: [],
+  items: [],
+  filter: "all",
   selected: new Set(),
-  collapsed: new Set(),
   dismissedRun: "",
   scanning: false,
   starting: false,
-  noticeTimer: null
+  toastTimer: null
 };
 
-nodes.rescan.addEventListener("click", () => scanCurrentPage());
-nodes.emptyAction.addEventListener("click", onEmptyAction);
-nodes.exportQuizReview.addEventListener("click", () => runPageExport("EXPORT_QUIZ_REVIEW", "퀴즈 답안을 저장했어요."));
-nodes.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "과제를 저장했어요."));
-nodes.clearSelection.addEventListener("click", () => setSelection([], false));
-nodes.runButton.addEventListener("click", runSelectedDownloads);
-nodes.notice.querySelector(".notice-close").addEventListener("click", hideNotice);
+ui.rescan.addEventListener("click", () => scanCurrentPage());
+ui.emptyAction.addEventListener("click", onEmptyAction);
+ui.exportQuizReview.addEventListener("click", () => runPageExport("EXPORT_QUIZ_REVIEW", "퀴즈 답안을 저장했어요"));
+ui.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "과제를 저장했어요"));
+ui.selectVisible.addEventListener("click", toggleVisible);
+ui.clearSelection.addEventListener("click", () => select(view.items.map((item) => item.url), false));
+ui.runButton.addEventListener("click", runSelectedDownloads);
+ui.toast.querySelector(".toast-close").addEventListener("click", hideToast);
 
-init().catch((error) => showNotice(error.message, "error"));
+init().catch((error) => showToast(friendlyError(error), "error"));
 
 async function init() {
   const [tabs, stored] = await Promise.all([
     chrome.tabs.query({ active: true, currentWindow: true }),
-    chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY, COLLAPSED_KEY])
+    chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY])
   ]);
   view.activeTab = tabs[0] || null;
   view.dismissedRun = stored[DISMISSED_RUN_KEY] || "";
-  view.collapsed = new Set(stored[COLLAPSED_KEY] || []);
 
   const state = await sendMessage({ type: "GET_STATE" });
-  const savedSelection = stored[SELECTION_KEY];
-  if (savedSelection && sameCourse(savedSelection.courseUrl, state.lastDiagnostic?.url)) {
-    view.selected = new Set(savedSelection.urls || []);
+  const saved = stored[SELECTION_KEY];
+  if (saved && sameCourse(saved.courseUrl, state.lastDiagnostic?.url)) {
+    view.selected = new Set(saved.urls || []);
   }
   render(state);
   maybeAutoScan(state);
@@ -89,17 +87,16 @@ async function init() {
   }, 1000);
 }
 
-// Opening the popup on another course's home page builds that course's list right away.
+// Opening the popup on a course home whose list we don't have builds it right away.
 function maybeAutoScan(state) {
-  const tabCourse = courseIdFromUrl(view.activeTab?.url);
+  const tabCourse = courseIdOf(view.activeTab?.url);
   if (!tabCourse || state.runState?.status === "running") return;
-  const listCourse = courseIdFromUrl(state.lastDiagnostic?.url);
-  if (listCourse !== tabCourse || !hasCourseList(state.lastDiagnostic)) {
+  if (courseIdOf(state.lastDiagnostic?.url) !== tabCourse || !hasCourseList(state.lastDiagnostic)) {
     scanCurrentPage({ quiet: true });
   }
 }
 
-// ---------- rendering ----------
+// ---------------- render ----------------
 
 function render(state) {
   view.state = state;
@@ -107,426 +104,400 @@ function render(state) {
   const runState = state.runState || null;
   const running = runState?.status === "running";
   const hasList = hasCourseList(diagnostic);
+  const showRun = Boolean(runState) && runState.startedAt !== view.dismissedRun;
 
-  nodes.listView.hidden = !hasList;
+  ui.listView.hidden = !hasList;
   if (hasList) {
     const key = listKeyOf(diagnostic);
     if (key !== view.listKey) {
       view.listKey = key;
-      buildWeekList(diagnostic.courseMap);
+      buildList(diagnostic.courseMap);
     }
-    updateItemStates(runState);
-    setListLocked(running);
-    syncSelectionUi();
+    paintRunMarks(showRun ? runState : null);
+    lockList(running);
+    paintSelection();
   }
 
   renderHeader(diagnostic, hasList);
   renderPageActions(diagnostic);
-  renderEmptyState(hasList, diagnostic);
+  renderEmpty(hasList, diagnostic);
 
-  const showRun = Boolean(runState) && runState.startedAt !== view.dismissedRun;
-  nodes.dock.hidden = !hasList && !showRun;
-  // While a run or its result is on screen the dock shows only that; the selection
-  // bar comes back once the result is dismissed.
-  nodes.selectionBar.hidden = showRun;
-  renderRunPanel(showRun ? runState : null);
-  nodes.dockHint.textContent = hasList
-    ? `다운로드 폴더 › ${courseNameOf(diagnostic) || "강좌"} › 주차별로 저장돼요`
-    : "";
-  nodes.dockHint.hidden = !hasList || showRun;
+  ui.dock.hidden = !hasList && !showRun;
+  ui.selectionBar.hidden = showRun;
+  ui.dockHint.textContent = hasList ? `다운로드 › ${courseNameOf(diagnostic)} › 주차별 폴더에 저장돼요` : "";
+  renderRun(showRun ? runState : null);
+  placeToast();
 }
 
 function renderHeader(diagnostic, hasList) {
   const name = hasList ? courseNameOf(diagnostic) : "";
-  nodes.courseTitle.textContent = name || "강의 다운로드";
-  nodes.courseTitle.title = name;
+  ui.courseTitle.textContent = name || "강의 다운로드";
+  ui.courseTitle.title = name;
+
+  const counts = countKinds(view.items);
   const savedAt = Date.parse(diagnostic?.savedAt || "");
-  nodes.listMeta.hidden = !hasList || !Number.isFinite(savedAt);
-  if (!nodes.listMeta.hidden) {
-    nodes.listMeta.textContent = `목록 ${formatAgo(savedAt)} 만듦 · ${view.activities.length}개 항목`;
+  const parts = [];
+  if (hasList) {
+    parts.push(...Object.entries(counts).map(([kind, n]) => `${KINDS[kind]} ${n}`));
+    if (Number.isFinite(savedAt)) parts.push(`${formatAgo(savedAt)} 업데이트`);
+  } else {
+    parts.push("Eruri Downloader");
   }
-  nodes.rescan.hidden = !hasList && !diagnostic;
-  nodes.rescan.disabled = view.scanning;
-  nodes.rescan.classList.toggle("is-busy", view.scanning);
+  ui.listMeta.textContent = parts.join(" · ");
+
+  ui.rescan.hidden = !hasList && !diagnostic;
+  ui.rescan.disabled = view.scanning;
+  ui.rescan.classList.toggle("is-busy", view.scanning);
 }
 
 function renderPageActions(diagnostic) {
   const hasQuiz = Boolean(diagnostic?.quizReview?.questions?.length);
-  const assignPage = diagnostic?.assignPage;
-  const hasAssign = Boolean(assignPage && (assignPage.description || assignPage.submissions?.length));
-  nodes.exportQuizReview.hidden = !hasQuiz;
-  nodes.exportAssign.hidden = !hasAssign;
-  nodes.pageActions.hidden = !hasQuiz && !hasAssign;
+  const assign = diagnostic?.assignPage;
+  const hasAssign = Boolean(assign && (assign.description || assign.submissions?.length));
+  ui.exportQuizReview.hidden = !hasQuiz;
+  ui.exportAssign.hidden = !hasAssign;
+  ui.pageActions.hidden = !hasQuiz && !hasAssign;
 }
 
-function renderEmptyState(hasList, diagnostic) {
-  nodes.emptyState.hidden = hasList;
+function renderEmpty(hasList, diagnostic) {
+  ui.emptyState.hidden = hasList;
   if (hasList) return;
 
-  const onEruri = isEruriUrl(view.activeTab?.url);
-  const onCourseHome = Boolean(courseIdFromUrl(view.activeTab?.url));
+  const url = view.activeTab?.url;
+  const onEruri = isEruri(url);
+  let title;
+  let text;
   if (view.scanning) {
-    nodes.emptyTitle.textContent = "목록을 만드는 중이에요";
-    nodes.emptyText.textContent = "강좌의 주차와 항목을 읽고 있어요. 잠시만 기다려 주세요.";
+    title = "목록을 만들고 있어요";
+    text = "강좌의 주차와 항목을 읽는 중이에요.";
   } else if (!onEruri) {
-    nodes.emptyTitle.textContent = "이루리에서 열어 주세요";
-    nodes.emptyText.textContent = "강의실 첫 화면을 연 상태에서 확장 아이콘을 누르면 주차별 목록이 바로 만들어져요.";
-  } else if (onCourseHome) {
-    nodes.emptyTitle.textContent = "이 강좌의 목록을 만들어 볼까요?";
-    nodes.emptyText.textContent = "주차별 영상과 학습자료를 찾아서 골라 받을 수 있게 정리해요.";
+    title = "이루리에서 열어 주세요";
+    text = "강의실 첫 화면을 띄운 채로 확장 아이콘을 누르면\n주차별 목록이 바로 만들어져요.";
+  } else if (courseIdOf(url)) {
+    title = "이 강좌의 목록을 만들까요?";
+    text = "주차별 영상과 학습자료를 찾아서\n골라 받을 수 있게 정리해 드려요.";
   } else {
-    nodes.emptyTitle.textContent = "강좌 홈에서 목록을 만들어 주세요";
-    nodes.emptyText.textContent = diagnostic
-      ? "지금 페이지에는 주차 목록이 없어요. 강의실 첫 화면으로 이동해서 다시 만들어 주세요."
-      : "이루리 강의실 첫 화면에서 열면 주차별 영상과 자료가 자동으로 정리돼요.";
+    title = "강의실 첫 화면으로 가 주세요";
+    text = diagnostic
+      ? "이 페이지에는 주차 목록이 없어요.\n강좌 홈에서 다시 만들어 주세요."
+      : "강좌 홈에서 열면 주차별 영상과 자료가\n자동으로 정리돼요.";
   }
-  nodes.emptyAction.textContent = view.scanning ? "만드는 중…" : onEruri ? "이 페이지에서 목록 만들기" : "이루리 열기";
-  nodes.emptyAction.disabled = view.scanning;
+  ui.emptyTitle.textContent = title;
+  ui.emptyText.textContent = "";
+  text.split("\n").forEach((line, index) => {
+    if (index) ui.emptyText.append(document.createElement("br"));
+    ui.emptyText.append(line);
+  });
+  ui.emptyAction.textContent = view.scanning ? "만드는 중…" : onEruri ? "이 페이지에서 목록 만들기" : "이루리 열기";
+  ui.emptyAction.disabled = view.scanning;
 }
 
-function buildWeekList(courseMap) {
-  nodes.weekList.replaceChildren();
-  view.activities = [];
+// ---------------- list ----------------
+
+function buildList(courseMap) {
+  view.items = [];
   const weeks = (courseMap.weeks || [])
-    .map((week) => ({ ...week, items: (week.activities || []).filter(isSelectableActivity) }))
-    .filter((week) => week.items.length);
-  const totalItems = weeks.reduce((sum, week) => sum + week.items.length, 0);
-  const defaultOpen = totalItems <= EXPAND_ALL_LIMIT;
+    .map((week) => ({ ...week, entries: (week.activities || []).filter(isSelectable) }))
+    .filter((week) => week.entries.length);
 
-  for (const week of weeks) {
-    const weekKey = String(week.week || 0);
-    const open = defaultOpen ? !view.collapsed.has(weekKey) : view.collapsed.has(`open:${weekKey}`);
-    const section = el("section", { className: `week${open ? " is-open" : ""}` });
-    section.dataset.week = weekKey;
+  ui.weekList.replaceChildren(
+    ...weeks.map((week) => {
+      const weekNo = Number(week.week) > 0 ? Number(week.week) : null;
+      const section = el("section", { className: "week" });
 
-    const weekCheckbox = el("input", { type: "checkbox" });
-    weekCheckbox.dataset.weekCheck = weekKey;
-    weekCheckbox.setAttribute("aria-label", `${weekLabel(week)} 전체 선택`);
-    weekCheckbox.addEventListener("change", () => {
-      const urls = week.items.map((item) => item.url);
-      setSelection(urls, weekCheckbox.checked);
-    });
-    const checkWrap = el("label", { className: "week-check" }, [weekCheckbox]);
+      const num = el("button", { type: "button", className: "week-num" }, [
+        el("b", { textContent: weekNo ?? "–" }),
+        el("small", { textContent: "주차" })
+      ]);
+      num.title = "이 주차 전체 선택/해제";
+      num.addEventListener("click", () => {
+        const urls = visibleUrlsIn(section);
+        select(urls, !urls.every((url) => view.selected.has(url)));
+      });
 
-    const counts = countByType(week.items);
-    const tags = el("span", { className: "week-tags" },
-      Object.entries(counts).map(([type, count]) => el("span", { className: `tag ${type}`, textContent: `${TYPE_INFO[type].label} ${count}` }))
-    );
-    const picked = el("span", { className: "week-picked" });
-    const toggle = el("button", { type: "button", className: "week-toggle" }, [
-      el("span", { className: "week-name", textContent: weekLabel(week) }),
-      tags,
-      picked
-    ]);
-    toggle.insertAdjacentHTML("beforeend", CHEVRON_ICON);
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.addEventListener("click", () => toggleWeek(section, toggle, weekKey, defaultOpen));
+      const rows = el("ul", { className: "rows" });
+      for (const activity of week.entries) {
+        const item = { ...activity, kind: kindOf(activity.type), weekNo: weekNo ?? activity.week ?? null };
+        view.items.push(item);
+        rows.append(el("li", {}, [buildRow(item)]));
+      }
 
-    const list = el("ul", { className: "items" });
-    list.hidden = !open;
-    for (const activity of week.items) {
-      const weekNumber = week.week || activity.week || null;
-      view.activities.push({ ...activity, selectedWeek: weekNumber });
-      list.append(el("li", {}, [buildItem(activity, weekNumber)]));
-    }
+      section.append(num, rows);
+      return section;
+    })
+  );
 
-    section.append(el("div", { className: "week-head" }, [checkWrap, toggle]), list);
-    nodes.weekList.append(section);
-  }
-
-  // Keep only selections that still exist in this list.
-  const urls = new Set(view.activities.map((item) => item.url));
-  view.selected = new Set([...view.selected].filter((url) => urls.has(url)));
-  buildQuickSelect();
+  const known = new Set(view.items.map((item) => item.url));
+  view.selected = new Set([...view.selected].filter((url) => known.has(url)));
+  if (view.filter !== "all" && !view.items.some((item) => item.kind === view.filter)) view.filter = "all";
+  buildFilter();
+  applyFilter();
 }
 
-function buildItem(activity, weekNumber) {
-  const type = normalizeType(activity.type);
-  const checkbox = el("input", { type: "checkbox", checked: view.selected.has(activity.url) });
-  checkbox.dataset.url = activity.url;
-  checkbox.dataset.week = String(weekNumber || "");
-  checkbox.addEventListener("change", () => setSelection([activity.url], checkbox.checked));
+function buildRow(item) {
+  const box = el("input", { type: "checkbox", className: "check", checked: view.selected.has(item.url) });
+  box.dataset.url = item.url;
+  box.addEventListener("change", () => select([item.url], box.checked));
 
-  const icon = el("span", { className: `type-icon ${type}`, title: TYPE_INFO[type].label });
-  icon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${TYPE_INFO[type].icon}</svg>`;
-
-  const { prefix, rest } = splitTitlePrefix(activity.title || "제목 없음");
-  const title = el("span", { className: "item-title", title: activity.title || "" });
-  if (prefix) title.append(el("span", { className: "item-prefix", textContent: prefix }));
-  title.append(document.createTextNode(rest));
-
-  const label = el("label", { className: "item" }, [
-    el("span", { className: "item-check" }, [checkbox]),
-    icon,
-    el("span", { className: "item-body" }, [title]),
-    el("span", { className: "item-state" })
+  const { tag, title } = splitTag(item.title || "제목 없음");
+  const meta = el("span", { className: "row-meta" }, [
+    el("i", { className: `dot ${item.kind}` }),
+    document.createTextNode([KINDS[item.kind], tag].filter(Boolean).join(" · "))
   ]);
-  label.dataset.url = activity.url;
+  const label = el("label", { className: "row" }, [
+    box,
+    el("span", { className: "row-text" }, [el("span", { className: "row-title", textContent: title, title: item.title || "" }), meta]),
+    el("span", { className: "row-state" })
+  ]);
+  label.dataset.url = item.url;
+  label.dataset.kind = item.kind;
+  label.dataset.title = item.title || "";
   return label;
 }
 
-function buildQuickSelect() {
-  const counts = countByType(view.activities);
-  const chips = [["all", "전체", view.activities.length]];
-  for (const type of Object.keys(TYPE_INFO)) {
-    if (counts[type]) chips.push([type, TYPE_INFO[type].label, counts[type]]);
-  }
-  nodes.quickSelect.replaceChildren(
-    ...chips.map(([type, label, count]) => {
-      const chip = el("button", { type: "button", className: "chip" }, [
-        document.createTextNode(label),
-        el("span", { className: "chip-count", textContent: String(count) })
-      ]);
-      chip.dataset.type = type;
-      chip.title = type === "all" ? "모든 항목 선택/해제" : `${label} 모두 선택/해제`;
-      chip.addEventListener("click", () => {
-        const urls = urlsOfType(type);
-        const allOn = urls.every((url) => view.selected.has(url));
-        setSelection(urls, !allOn);
+function buildFilter() {
+  const counts = countKinds(view.items);
+  const options = [["all", "전체", view.items.length], ...Object.entries(counts).map(([kind, n]) => [kind, KINDS[kind], n])];
+  ui.filter.replaceChildren(
+    ...options.map(([kind, label, n]) => {
+      const button = el("button", { type: "button" }, [document.createTextNode(label), el("span", { textContent: String(n) })]);
+      button.setAttribute("role", "radio");
+      button.dataset.kind = kind;
+      button.addEventListener("click", () => {
+        view.filter = kind;
+        applyFilter();
+        paintSelection();
       });
-      return chip;
+      return button;
     })
   );
 }
 
-function toggleWeek(section, toggle, weekKey, defaultOpen) {
-  const open = !section.classList.contains("is-open");
-  section.classList.toggle("is-open", open);
-  toggle.setAttribute("aria-expanded", String(open));
-  section.querySelector(".items").hidden = !open;
-  // Remember the exception to the default so the layout survives reopening the popup.
-  const key = defaultOpen ? weekKey : `open:${weekKey}`;
-  const isException = defaultOpen ? !open : open;
-  if (isException) view.collapsed.add(key);
-  else view.collapsed.delete(key);
-  chrome.storage.local.set({ [COLLAPSED_KEY]: [...view.collapsed] }).catch(() => null);
+function applyFilter() {
+  for (const button of ui.filter.children) {
+    button.setAttribute("aria-checked", String(button.dataset.kind === view.filter));
+  }
+  for (const row of ui.weekList.querySelectorAll(".row")) {
+    row.parentElement.hidden = view.filter !== "all" && row.dataset.kind !== view.filter;
+  }
+  for (const week of ui.weekList.querySelectorAll(".week")) {
+    week.hidden = !week.querySelector("li:not([hidden])");
+  }
 }
 
-// ---------- selection ----------
+function visibleUrlsIn(root) {
+  return [...root.querySelectorAll("li:not([hidden]) .row")].map((row) => row.dataset.url);
+}
 
-function setSelection(urls, checked) {
-  if (!urls.length && !checked) {
-    view.selected.clear();
-  } else {
-    for (const url of urls) {
-      if (checked) view.selected.add(url);
-      else view.selected.delete(url);
-    }
+// ---------------- selection ----------------
+
+function select(urls, on) {
+  for (const url of urls) {
+    if (on) view.selected.add(url);
+    else view.selected.delete(url);
   }
-  syncSelectionUi();
+  paintSelection();
   chrome.storage.local
     .set({ [SELECTION_KEY]: { courseUrl: view.state?.lastDiagnostic?.url || "", urls: [...view.selected] } })
     .catch(() => null);
 }
 
-function syncSelectionUi() {
-  for (const box of nodes.weekList.querySelectorAll("input[data-url]")) {
+function toggleVisible() {
+  const urls = visibleUrlsIn(ui.weekList);
+  select(urls, !urls.every((url) => view.selected.has(url)));
+}
+
+function paintSelection() {
+  for (const box of ui.weekList.querySelectorAll(".check")) {
     box.checked = view.selected.has(box.dataset.url);
   }
-  for (const section of nodes.weekList.querySelectorAll(".week")) {
-    const boxes = [...section.querySelectorAll("input[data-url]")];
-    const count = boxes.filter((box) => box.checked).length;
-    const weekBox = section.querySelector("input[data-week-check]");
-    weekBox.checked = count > 0 && count === boxes.length;
-    weekBox.indeterminate = count > 0 && count < boxes.length;
-    section.classList.toggle("has-selection", count > 0);
-    section.querySelector(".week-picked").textContent = count ? `${count}/${boxes.length}` : "";
-  }
-  for (const chip of nodes.quickSelect.querySelectorAll(".chip")) {
-    const urls = urlsOfType(chip.dataset.type);
-    chip.setAttribute("aria-pressed", String(urls.length > 0 && urls.every((url) => view.selected.has(url))));
+  for (const week of ui.weekList.querySelectorAll(".week")) {
+    const urls = [...week.querySelectorAll(".row")].map((row) => row.dataset.url);
+    const n = urls.filter((url) => view.selected.has(url)).length;
+    week.classList.toggle("all", n > 0 && n === urls.length);
+    week.classList.toggle("some", n > 0 && n < urls.length);
+    week.querySelector(".week-num small").textContent = n && n < urls.length ? `${n}/${urls.length}` : "주차";
   }
 
-  const selected = view.activities.filter((item) => view.selected.has(item.url));
-  nodes.clearSelection.hidden = !selected.length || view.state?.runState?.status === "running";
-  nodes.selectedCount.textContent = selected.length ? `${selected.length}개 선택` : "받을 항목을 골라 주세요";
-  const counts = countByType(selected);
-  nodes.selectedBreakdown.textContent = selected.length
-    ? Object.entries(counts).map(([type, count]) => `${TYPE_INFO[type].label} ${count}`).join(" · ")
-    : "위의 칩으로 한 번에 고를 수 있어요";
-  nodes.runButton.disabled = !selected.length || view.starting || view.state?.runState?.status === "running";
+  const visible = visibleUrlsIn(ui.weekList);
+  const allVisible = visible.length > 0 && visible.every((url) => view.selected.has(url));
+  const scope = view.filter === "all" ? "모두" : `${KINDS[view.filter]} 모두`;
+  ui.selectVisible.textContent = allVisible ? `${scope} 해제` : `${scope} 선택`;
+
+  const chosen = view.items.filter((item) => view.selected.has(item.url));
+  const running = view.state?.runState?.status === "running";
+  ui.clearSelection.hidden = !chosen.length;
+  ui.selectedSummary.replaceChildren();
+  if (chosen.length) {
+    ui.selectedSummary.append(
+      el("strong", { textContent: `${chosen.length}개` }),
+      document.createTextNode(` 선택 · ${Object.entries(countKinds(chosen)).map(([kind, n]) => `${KINDS[kind]} ${n}`).join(", ")}`)
+    );
+  } else {
+    ui.selectedSummary.textContent = "받을 항목을 골라 주세요";
+  }
+  ui.runButton.textContent = chosen.length ? `${chosen.length}개 받기` : "받기";
+  ui.runButton.disabled = !chosen.length || view.starting || running;
 }
 
-function setListLocked(locked) {
-  for (const input of nodes.weekList.querySelectorAll("input")) input.disabled = locked;
-  for (const chip of nodes.quickSelect.querySelectorAll(".chip")) chip.disabled = locked;
+function lockList(locked) {
+  for (const control of ui.weekList.querySelectorAll("input, .week-num")) control.disabled = locked;
+  ui.selectVisible.disabled = locked;
 }
 
-// ---------- run status ----------
+// ---------------- run ----------------
 
-function updateItemStates(runState) {
-  const visible = runState && runState.startedAt !== view.dismissedRun;
+function paintRunMarks(runState) {
   const results = new Map();
-  for (const result of visible ? runState.results || [] : []) {
+  for (const result of runState?.results || []) {
     if (result.activity?.url) results.set(result.activity.url, result);
   }
-  const runningTitle = visible && runState.status === "running" ? runState.current : "";
+  const current = runState?.status === "running" ? runState.current : "";
 
-  for (const item of nodes.weekList.querySelectorAll(".item")) {
-    const result = results.get(item.dataset.url);
-    const state = item.querySelector(".item-state");
-    const title = item.querySelector(".item-title").title;
-    const isRunning = !result && runningTitle && title === runningTitle;
-
-    const kind = result ? (result.ok === false ? "failed" : "done") : isRunning ? "running" : "";
-    if (state.dataset.kind !== kind) {
-      state.dataset.kind = kind;
-      state.className = `item-state${kind ? ` ${kind}` : ""}`;
-      state.innerHTML = kind === "done" ? CHECK_ICON : kind === "failed" ? ALERT_ICON : "";
+  for (const row of ui.weekList.querySelectorAll(".row")) {
+    const result = results.get(row.dataset.url);
+    const active = !result && current && row.dataset.title === current;
+    const kind = result ? (result.ok === false ? "failed" : "done") : active ? "running" : "";
+    const mark = row.querySelector(".row-state");
+    if (mark.dataset.kind !== kind) {
+      mark.dataset.kind = kind;
+      mark.className = `row-state${kind ? ` ${kind}` : ""}`;
+      mark.innerHTML = kind === "done" ? CHECK_SVG : kind === "failed" ? ALERT_SVG : "";
     }
-    // The dock lists failures with their reasons; in the list a hover is enough.
-    state.title = kind === "done" ? "받음" : kind === "failed" ? `실패: ${result.error || "알 수 없는 오류"}` : kind === "running" ? "받는 중" : "";
-    item.classList.toggle("is-running", Boolean(isRunning));
+    mark.title = kind === "done" ? "받았어요" : kind === "failed" ? `받지 못했어요: ${result.error || "알 수 없는 오류"}` : "";
+    row.classList.toggle("is-running", Boolean(active));
   }
 }
 
-function renderRunPanel(runState) {
-  nodes.runPanel.hidden = !runState;
+function renderRun(runState) {
+  ui.runPanel.hidden = !runState;
   if (!runState) {
-    nodes.runPanel.replaceChildren();
+    ui.runPanel.replaceChildren();
+    ui.runPanel.dataset.key = "";
     return;
   }
-  if (runState.status === "running") {
-    renderRunningPanel(runState);
-  } else {
-    renderFinishedPanel(runState);
-  }
+  if (runState.status === "running") renderRunning(runState);
+  else renderResult(runState);
 }
 
-function renderRunningPanel(runState) {
+function renderRunning(runState) {
   const progress = runState.progress || {};
   const total = Math.max(runState.total || 0, 1);
   const finished = (runState.done || 0) + (runState.failed || 0);
   const itemPercent = Math.max(0, Math.min(100, progress.percent || 0));
   const overall = Math.min(100, ((finished + itemPercent / 100) / total) * 100);
-  const waiting = Boolean(progress.indeterminate);
 
-  let panel = nodes.runPanel.querySelector(".is-running-panel");
+  let panel = ui.runPanel.querySelector(".running");
   if (!panel) {
-    const cancel = el("button", { type: "button", className: "btn danger small", textContent: "취소" });
-    cancel.addEventListener("click", () => cancelDownloads(cancel));
-    panel = el("div", { className: "is-running-panel" }, [
-      el("div", { className: "run-head" }, [
-        el("span", { className: "run-title", textContent: "다운로드 중" }),
-        el("span", { className: "run-count" })
-      ]),
+    const cancel = el("button", { type: "button", className: "btn soft block", textContent: "그만 받기" });
+    cancel.addEventListener("click", () => cancelRun(cancel));
+    panel = el("div", { className: "running" }, [
+      el("div", { className: "run-head" }, [el("strong", { textContent: "받는 중" }), el("span")]),
       el("p", { className: "run-current" }),
       el("div", { className: "bar" }, [el("i")]),
-      el("div", { className: "run-meta" }, [el("span", { className: "run-step" }), el("span", { className: "run-time" })]),
-      el("div", { className: "run-actions" }, [cancel])
+      el("div", { className: "run-meta" }, [el("span", { className: "step" }), el("span", { className: "time" })]),
+      cancel
     ]);
-    nodes.runPanel.replaceChildren(panel);
+    ui.runPanel.replaceChildren(panel);
+    ui.runPanel.dataset.key = "";
   }
 
-  panel.querySelector(".run-count").textContent = `${finished} / ${runState.total || 0}${runState.failed ? ` · 실패 ${runState.failed}` : ""}`;
+  panel.querySelector(".run-head span").textContent =
+    `${finished} / ${runState.total || 0}${runState.failed ? ` · 실패 ${runState.failed}` : ""}`;
   const current = panel.querySelector(".run-current");
-  current.textContent = runState.current || "준비 중…";
+  current.textContent = stripTag(runState.current || "") || "준비하고 있어요";
   current.title = runState.current || "";
   const bar = panel.querySelector(".bar");
-  bar.classList.toggle("is-waiting", waiting);
-  bar.firstChild.style.width = `${Math.max(overall, 2)}%`;
-  panel.querySelector(".run-step").textContent = [
+  bar.classList.toggle("is-waiting", Boolean(progress.indeterminate));
+  bar.firstChild.style.width = `${Math.max(overall, 3)}%`;
+  panel.querySelector(".step").textContent = [
     progress.label || "진행 중",
-    waiting ? "" : `${Math.round(itemPercent)}%`,
+    progress.indeterminate ? "" : `${Math.round(itemPercent)}%`,
     progress.speed || ""
   ].filter(Boolean).join(" · ");
-  panel.querySelector(".run-time").textContent = formatElapsed(runState.startedAt);
+  panel.querySelector(".time").textContent = formatElapsed(runState.startedAt);
 }
 
-function renderFinishedPanel(runState) {
-  const key = `${runState.startedAt}|${runState.status}|${runState.done}|${runState.failed}`;
-  if (nodes.runPanel.dataset.key === key) return;
-  nodes.runPanel.dataset.key = key;
+function renderResult(runState) {
+  const key = `${runState.startedAt}|${runState.status}|${runState.done}|${runState.failed}|${view.selected.size}`;
+  if (ui.runPanel.dataset.key === key) return;
+  ui.runPanel.dataset.key = key;
 
   const failures = (runState.results || []).filter((item) => item.ok === false);
   const done = runState.done || 0;
   const total = runState.total || 0;
-  let tone = "success";
-  let icon = CHECK_ICON;
-  let title;
-  let message = "";
+  const took = formatDuration(runState.startedAt, runState.finishedAt);
 
+  let mark = { cls: "", svg: CHECK_SVG };
+  let title = `${done}개 모두 받았어요`;
+  let sub = took;
+  let message = "";
   if (runState.status === "cancelled") {
-    tone = "";
-    icon = STOP_ICON;
-    title = "다운로드를 취소했어요";
-    message = `${done}개는 받았어요.`;
+    mark = { cls: "neutral", svg: STOP_SVG };
+    title = "받기를 멈췄어요";
+    sub = `${done}개는 받아 두었어요`;
   } else if (runState.status === "interrupted" || runState.status === "failed") {
-    tone = "danger";
-    icon = ALERT_ICON;
-    title = runState.status === "interrupted" ? "다운로드가 중단됐어요" : "다운로드를 시작하지 못했어요";
+    mark = { cls: "bad", svg: ALERT_SVG };
+    title = runState.status === "interrupted" ? "받는 중에 멈췄어요" : "받기를 시작하지 못했어요";
+    sub = done ? `${done}개는 받아 두었어요` : "";
     message = runState.error || "";
   } else if (failures.length) {
-    tone = "danger";
-    icon = ALERT_ICON;
-    title = `${total}개 중 ${failures.length}개를 받지 못했어요`;
-  } else {
-    title = `${done}개 모두 받았어요`;
+    mark = { cls: "bad", svg: ALERT_SVG };
+    title = `${failures.length}개를 받지 못했어요`;
+    sub = `${total}개 중 ${done}개 받음${took ? ` · ${took}` : ""}`;
   }
 
-  const heading = el("span", { className: `run-title ${tone}` });
-  heading.innerHTML = icon;
-  heading.append(document.createTextNode(title));
+  const markNode = el("span", { className: `result-mark ${mark.cls}` });
+  markNode.innerHTML = mark.svg;
   const children = [
-    el("div", { className: "run-head" }, [heading, el("span", { className: "run-count", textContent: formatDuration(runState.startedAt, runState.finishedAt) })])
+    el("div", { className: "result" }, [markNode, el("div", {}, [el("strong", { textContent: title }), sub ? el("span", { textContent: sub }) : ""])])
   ];
   if (message) children.push(el("p", { className: "run-message", textContent: message }));
-
   if (failures.length) {
     children.push(
-      el("ul", { className: "failure-list" },
-        failures.map((item) =>
-          el("li", {}, [
-            el("div", { className: "failure-title", textContent: failureTitle(item.activity) }),
-            el("div", { className: "failure-error", textContent: item.error || "알 수 없는 오류" })
-          ])
-        )
-      )
+      el("ul", { className: "failures" }, failures.map((item) =>
+        el("li", {}, [
+          el("b", { textContent: `${item.activity?.week ? `${item.activity.week}주차 · ` : ""}${stripTag(item.activity?.title || "다운로드")}` }),
+          el("span", { textContent: item.error || "알 수 없는 오류" })
+        ])
+      ))
     );
   }
 
   const actions = [];
-  const retryUrls = failures.map((item) => item.activity?.url).filter((url) => view.activities.some((a) => a.url === url));
-  if (retryUrls.length) {
-    const retry = el("button", { type: "button", className: "btn secondary small", textContent: "실패한 항목만 다시 고르기" });
-    retry.addEventListener("click", () => {
-      setSelection([], false);
-      setSelection(retryUrls, true);
+  const known = new Set(view.items.map((item) => item.url));
+  const failedUrls = failures.map((item) => item.activity?.url).filter((url) => known.has(url));
+  if (failedUrls.length) {
+    actions.push(button("btn primary", `${failedUrls.length}개 다시 고르기`, () => {
+      select(view.items.map((item) => item.url), false);
+      select(failedUrls, true);
       dismissRun(runState);
-    });
-    actions.push(retry);
+    }));
   } else if (runState.status === "cancelled" || runState.status === "interrupted") {
-    // The selection is still saved; drop what already arrived so a second run continues.
     const received = new Set((runState.results || []).filter((item) => item.ok !== false).map((item) => item.activity?.url));
     const remaining = [...view.selected].filter((url) => !received.has(url));
     if (remaining.length && received.size) {
-      const resume = el("button", { type: "button", className: "btn secondary small", textContent: `남은 ${remaining.length}개 다시 고르기` });
-      resume.addEventListener("click", () => {
-        setSelection([...received], false);
+      actions.push(button("btn primary", `남은 ${remaining.length}개 고르기`, () => {
+        select([...received], false);
         dismissRun(runState);
-      });
-      actions.push(resume);
+      }));
     }
   }
-  const close = el("button", { type: "button", className: `btn ${actions.length ? "secondary" : "primary"} small`, textContent: "확인" });
-  close.addEventListener("click", () => dismissRun(runState));
-  actions.push(close);
+  actions.push(button(`btn ${actions.length ? "soft" : "primary"}`, "확인", () => dismissRun(runState)));
   children.push(el("div", { className: "run-actions" }, actions));
-
-  nodes.runPanel.replaceChildren(...children);
+  ui.runPanel.replaceChildren(...children);
 }
 
 function dismissRun(runState) {
   view.dismissedRun = runState.startedAt || "";
-  nodes.runPanel.dataset.key = "";
   chrome.storage.local.set({ [DISMISSED_RUN_KEY]: view.dismissedRun }).catch(() => null);
   if (view.state) render(view.state);
 }
 
-// ---------- actions ----------
+// ---------------- actions ----------------
 
 async function onEmptyAction() {
-  if (!isEruriUrl(view.activeTab?.url)) {
+  if (!isEruri(view.activeTab?.url)) {
     await chrome.tabs.create({ url: ERURI_HOME });
     window.close();
     return;
@@ -547,12 +518,12 @@ async function scanCurrentPage({ quiet = false } = {}) {
     const state = await sendMessage({ type: "GET_STATE" });
     render(state);
     if (hasCourseList(state.lastDiagnostic)) {
-      if (!quiet) showNotice(`목록을 새로 만들었어요. ${view.activities.length}개 항목을 찾았어요.`, "success");
+      if (!quiet) showToast(`목록을 새로 만들었어요 · ${view.items.length}개`, "success");
     } else if (!state.lastDiagnostic?.quizReview && !state.lastDiagnostic?.assignPage) {
-      showNotice("이 페이지에서는 주차 목록을 찾지 못했어요. 강의실 첫 화면에서 다시 시도해 주세요.", "info");
+      showToast("이 페이지에서는 주차 목록을 찾지 못했어요", "info");
     }
   } catch (error) {
-    showNotice(friendlyError(error), "error");
+    showToast(friendlyError(error), "error");
   } finally {
     view.scanning = false;
     if (view.state) render(view.state);
@@ -560,44 +531,44 @@ async function scanCurrentPage({ quiet = false } = {}) {
 }
 
 async function runSelectedDownloads() {
-  const selections = view.activities
+  const selections = view.items
     .filter((item) => view.selected.has(item.url))
-    .map((item) => ({ url: item.url, week: parseWeek(item.selectedWeek) }));
+    .map((item) => ({ url: item.url, week: item.weekNo }));
   if (!selections.length) return;
 
   view.starting = true;
-  syncSelectionUi();
+  paintSelection();
   try {
     await sendMessage({ type: "RUN_SELECTED_DOWNLOADS", payload: { selections } });
-    hideNotice();
+    hideToast();
     render(await sendMessage({ type: "GET_STATE" }));
   } catch (error) {
-    showNotice(friendlyError(error), "error");
+    showToast(friendlyError(error), "error");
   } finally {
     view.starting = false;
-    syncSelectionUi();
+    paintSelection();
   }
 }
 
-async function cancelDownloads(button) {
-  button.disabled = true;
-  button.textContent = "취소하는 중…";
+async function cancelRun(control) {
+  control.disabled = true;
+  control.textContent = "멈추는 중…";
   try {
     await sendMessage({ type: "CANCEL_DOWNLOAD_RUN" });
     render(await sendMessage({ type: "GET_STATE" }));
   } catch (error) {
-    showNotice(friendlyError(error), "error");
-    button.disabled = false;
-    button.textContent = "취소";
+    showToast(friendlyError(error), "error");
+    control.disabled = false;
+    control.textContent = "그만 받기";
   }
 }
 
-async function runPageExport(type, successText) {
+async function runPageExport(type, done) {
   try {
     await sendMessage({ type });
-    showNotice(successText, "success");
+    showToast(done, "success");
   } catch (error) {
-    showNotice(friendlyError(error), "error");
+    showToast(friendlyError(error), "error");
   }
 }
 
@@ -607,23 +578,26 @@ async function sendMessage(message) {
   return response.result;
 }
 
-// ---------- notice ----------
+// ---------------- toast ----------------
 
-function showNotice(text, tone = "info", { actionLabel = "", onAction = null } = {}) {
-  clearTimeout(view.noticeTimer);
-  nodes.notice.className = `notice ${tone}`;
-  nodes.notice.querySelector(".notice-text").textContent = text;
-  const action = nodes.notice.querySelector(".notice-action");
-  action.hidden = !actionLabel;
-  action.textContent = actionLabel;
-  action.onclick = onAction;
-  nodes.notice.hidden = false;
-  if (tone === "success") view.noticeTimer = setTimeout(hideNotice, 3500);
+function showToast(text, tone = "info") {
+  clearTimeout(view.toastTimer);
+  ui.toast.className = `toast ${tone}`;
+  ui.toast.querySelector(".toast-text").textContent = text;
+  ui.toast.hidden = false;
+  placeToast();
+  // Errors stay until closed so they can be read; everything else fades on its own.
+  if (tone !== "error") view.toastTimer = setTimeout(hideToast, 3200);
 }
 
-function hideNotice() {
-  clearTimeout(view.noticeTimer);
-  nodes.notice.hidden = true;
+function hideToast() {
+  clearTimeout(view.toastTimer);
+  ui.toast.hidden = true;
+}
+
+function placeToast() {
+  const dockHeight = ui.dock.hidden ? 0 : ui.dock.offsetHeight;
+  ui.toast.style.setProperty("--toast-bottom", `${dockHeight + 12}px`);
 }
 
 function friendlyError(error) {
@@ -632,36 +606,32 @@ function friendlyError(error) {
     return "페이지와 연결하지 못했어요. 이루리 페이지를 새로고침한 뒤 다시 시도해 주세요.";
   }
   if (/Cannot access|chrome:\/\//i.test(message)) {
-    return "이 페이지에서는 사용할 수 없어요. 이루리 강의실을 열어 주세요.";
+    return "이 페이지에서는 쓸 수 없어요. 이루리 강의실을 열어 주세요.";
   }
   return message || "알 수 없는 오류가 났어요.";
 }
 
-// ---------- helpers ----------
+// ---------------- helpers ----------------
 
 function hasCourseList(diagnostic) {
-  return Boolean(diagnostic?.courseMap?.weeks?.some((week) => (week.activities || []).some(isSelectableActivity)));
+  return Boolean(diagnostic?.courseMap?.weeks?.some((week) => (week.activities || []).some(isSelectable)));
 }
 
 function listKeyOf(diagnostic) {
   const urls = (diagnostic.courseMap.activities || []).map((item) => item.url).join("|");
-  return `${diagnostic.url}#${urls.length}:${hashString(urls)}`;
-}
-
-function hashString(text) {
   let hash = 0;
-  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-  return hash;
+  for (let i = 0; i < urls.length; i += 1) hash = (hash * 31 + urls.charCodeAt(i)) | 0;
+  return `${diagnostic.url}#${urls.length}:${hash}`;
 }
 
 function courseNameOf(diagnostic) {
   return (diagnostic?.title || "")
     .replace(/^강좌:\s*/, "")
     .replace(/\s*\|\s*강원대학교LXP\s*$/, "")
-    .trim();
+    .trim() || "강좌";
 }
 
-function courseIdFromUrl(url) {
+function courseIdOf(url) {
   try {
     const parsed = new URL(url);
     if (parsed.hostname !== "eruri.kangwon.ac.kr" || parsed.pathname !== "/course/view.php") return "";
@@ -672,11 +642,11 @@ function courseIdFromUrl(url) {
 }
 
 function sameCourse(a, b) {
-  const id = courseIdFromUrl(a);
-  return Boolean(id) && id === courseIdFromUrl(b);
+  const id = courseIdOf(a);
+  return Boolean(id) && id === courseIdOf(b);
 }
 
-function isEruriUrl(url) {
+function isEruri(url) {
   try {
     return new URL(url).hostname === "eruri.kangwon.ac.kr";
   } catch {
@@ -684,61 +654,39 @@ function isEruriUrl(url) {
   }
 }
 
-function weekLabel(week) {
-  const number = Number(week.week);
-  return Number.isFinite(number) && number > 0 ? `${number}주차` : week.title || "기타";
-}
-
-function normalizeType(type) {
+function kindOf(type) {
   if (type === "file") return "material";
   if (type === "assign-submission") return "assign";
-  return TYPE_INFO[type] ? type : "material";
+  return KINDS[type] ? type : "material";
 }
 
-function countByType(items) {
+function countKinds(items) {
   const counts = {};
   for (const item of items) {
-    const type = normalizeType(item.type);
-    counts[type] = (counts[type] || 0) + 1;
+    const kind = item.kind || kindOf(item.type);
+    counts[kind] = (counts[kind] || 0) + 1;
   }
-  return Object.fromEntries(Object.keys(TYPE_INFO).filter((type) => counts[type]).map((type) => [type, counts[type]]));
+  return Object.fromEntries(Object.keys(KINDS).filter((kind) => counts[kind]).map((kind) => [kind, counts[kind]]));
 }
 
-function urlsOfType(type) {
-  return view.activities
-    .filter((item) => type === "all" || normalizeType(item.type) === type)
-    .map((item) => item.url);
+// "[참고] 수업 녹화 영상" -> tag "참고", title "수업 녹화 영상"
+function splitTag(text) {
+  const match = text.match(/^\[([^\]]{1,10})\]\s*(.+)$/);
+  return match ? { tag: match[1], title: match[2] } : { tag: "", title: text };
 }
 
-// "[참고] 수업 녹화 영상" → a muted "[참고]" and the rest of the title.
-function splitTitlePrefix(title) {
-  const match = title.match(/^(\[[^\]]{1,10}\])\s*(.+)$/);
-  return match ? { prefix: match[1], rest: match[2] } : { prefix: "", rest: title };
+function stripTag(text) {
+  return splitTag(text).title;
 }
 
-function failureTitle(activity = {}) {
-  const week = activity.week ? `${activity.week}주차 · ` : "";
-  return `${week}${activity.title || "다운로드 실행"}`;
-}
-
-function parseWeek(value) {
-  const week = Number(value);
-  return Number.isFinite(week) && week > 0 ? week : null;
-}
-
-function isSelectableActivity(activity) {
+function isSelectable(activity) {
   if (!activity?.url) return false;
-
-  if (activity.type === "vod" || activity.type === "material" || activity.type === "file" || activity.type === "assign-submission") {
-    return true;
-  }
-
+  if (["vod", "material", "file", "assign-submission"].includes(activity.type)) return true;
   if (activity.type === "quiz" || activity.type === "assign") {
     if (/[?&]lang=(ko|en)\b/i.test(activity.url)) return false;
     if (/^(한국어|English)\s*[‎(]/u.test(activity.title || "")) return false;
     return /\/mod\/(quiz|assign)\/view\.php\?id=\d+/i.test(activity.url.replace(/&amp;/g, "&"));
   }
-
   return false;
 }
 
@@ -752,15 +700,14 @@ function formatAgo(time) {
 
 function formatElapsed(startedAt) {
   const start = Date.parse(startedAt || "");
-  if (!Number.isFinite(start)) return "";
-  return formatSeconds(Math.max(0, Math.floor((Date.now() - start) / 1000)));
+  return Number.isFinite(start) ? formatSeconds(Math.max(0, Math.floor((Date.now() - start) / 1000))) : "";
 }
 
 function formatDuration(startedAt, finishedAt) {
   const start = Date.parse(startedAt || "");
   const end = Date.parse(finishedAt || "");
   if (!Number.isFinite(start) || !Number.isFinite(end)) return "";
-  return `${formatSeconds(Math.max(0, Math.floor((end - start) / 1000)))} 걸림`;
+  return `${formatSeconds(Math.max(0, Math.floor((end - start) / 1000)))} 걸렸어요`;
 }
 
 function formatSeconds(seconds) {
@@ -770,12 +717,15 @@ function formatSeconds(seconds) {
   return minutes ? `${minutes}분 ${String(rest).padStart(2, "0")}초` : `${rest}초`;
 }
 
+function button(className, text, onClick) {
+  const node = el("button", { type: "button", className, textContent: text });
+  node.addEventListener("click", onClick);
+  return node;
+}
+
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key === "hidden") node.hidden = value;
-    else node[key] = value;
-  }
-  node.append(...children);
+  for (const [key, value] of Object.entries(props)) node[key] = value;
+  node.append(...children.filter((child) => child !== ""));
   return node;
 }
