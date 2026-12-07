@@ -766,6 +766,11 @@ function friendlyError(error) {
   if (/native messaging host not found|Access to the specified native messaging host is forbidden/i.test(message)) {
     return "다운로드 도우미가 설치되어 있지 않아요. 설치 안내를 따라 도우미를 설치해 주세요.";
   }
+  // The popup is read fresh each time it opens, but the background keeps running
+  // the version it started with until the extension is reloaded.
+  if (/Unknown message type/i.test(message)) {
+    return "확장 프로그램이 예전 버전으로 돌고 있어요. chrome://extensions에서 Eruri Downloader를 새로고침(↻)한 뒤 다시 열어 주세요.";
+  }
   if (/unsupported message type/i.test(message)) {
     return "다운로드 도우미가 예전 버전이에요. 최신 도우미로 다시 설치해 주세요.";
   }
