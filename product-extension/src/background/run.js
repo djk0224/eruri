@@ -1,6 +1,6 @@
 // Running a selected download plan, sequentially, with cancellation.
 
-import { normalizeActivityUrl, enrichPlannedActivity } from "./lib/paths.js";
+import { normalizeActivityUrl, enrichPlannedActivity, termLabelForDiagnostic } from "./lib/paths.js";
 import { downloadAssign } from "./assign.js";
 import { downloadMaterial } from "./materials.js";
 import { downloadQuiz } from "./quiz.js";
@@ -14,6 +14,7 @@ import {
   cancellableSleep
 } from "./state.js";
 import { collectVod } from "./vod.js";
+import { readSavedIndex, isAlreadySaved, recordSaved } from "./saved.js";
 
 export async function startSelectedDownloads(payload) {
   const { runState = null } = await chrome.storage.local.get("runState");
@@ -94,12 +95,14 @@ export async function runSelectedDownloads(payload) {
     total: plan.activities.length,
     done: 0,
     failed: 0,
+    skipped: 0,
     current: "",
     progress: null,
     updatedAt: new Date().toISOString(),
     results: []
   };
   await chrome.storage.local.set({ runState: state });
+  const savedIndex = await readSavedIndex();
 
   for (const activity of plan.activities) {
     try {
@@ -108,6 +111,15 @@ export async function runSelectedDownloads(payload) {
       state.updatedAt = new Date().toISOString();
       await updateActivityProgress(activity, { label: "작업 준비 중", percent: 0, indeterminate: true });
       try {
+        if (await isAlreadySaved(activity, savedIndex)) {
+          state.results.push({ activity, ok: true, skipped: true, finishedAt: new Date().toISOString() });
+          state.done += 1;
+          state.skipped += 1;
+          state.updatedAt = new Date().toISOString();
+          await chrome.storage.local.set({ runState: state });
+          continue;
+        }
+
         const result =
           activity.type === "vod"
             ? await collectVod(activity)
@@ -117,6 +129,7 @@ export async function runSelectedDownloads(payload) {
                 ? await downloadQuiz(activity)
                 : await downloadMaterial(activity);
         state.results.push(result);
+        await recordSaved(result);
         state.done += 1;
         state.updatedAt = new Date().toISOString();
         state.progress = { percent: 100, label: "완료", updatedAt: state.updatedAt };
@@ -186,13 +199,15 @@ export async function buildSelectedPlan(payload) {
       .map(normalizeActivityUrl)
   );
 
+  const termLabel = termLabelForDiagnostic(lastDiagnostic);
   const activities = courseMap.activities
     .filter((activity) => selectedUrls.has(normalizeActivityUrl(activity.url)))
     .map((activity) => {
       const selectedWeek = selectionWeekByUrl.get(normalizeActivityUrl(activity.url));
       return enrichPlannedActivity(
         { ...activity, week: activity.week || selectedWeek || null },
-        lastDiagnostic.title
+        lastDiagnostic.title,
+        { termLabel }
       );
     });
 

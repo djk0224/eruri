@@ -67,8 +67,7 @@ export function stripMaterialTitleSuffix(title) {
 }
 
 export function resolveActivityWeekFolder(activity) {
-  const week = activity.week || inferWeekFromActivityTitle(activity.title);
-  return week ? `${String(week).padStart(2, "0")}주차` : "미분류";
+  return weekFolderName(activity.week || inferWeekFromActivityTitle(activity.title));
 }
 
 export function resolveMaterialLeafName(activity, options = {}) {
@@ -180,36 +179,92 @@ export function extensionFromContentType(contentType) {
   return map[normalized] || "";
 }
 
-export function getMaterialFolderPath(activity) {
-  const parts = activity.targetFolder.split("/");
-  parts[parts.length - 1] = "학습자료";
-  return parts.join("/");
+// Everything lands under one folder in Downloads, then by term, course and week:
+//   이루리/2026-2학기/운영체제/03주차/<files>
+// One folder per week (no 동영상/학습자료 split) keeps a week's video, slides and
+// notes side by side, and the term level keeps a retaken course from merging.
+export const DOWNLOAD_ROOT = "이루리";
+
+function parseDay(value) {
+  const match = String(value || "").match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (match) return { year: Number(match[1]), month: Number(match[2]) };
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return { year: date.getFullYear(), month: date.getMonth() + 1 };
 }
 
-export function enrichPlannedActivity(activity, courseTitle) {
+// From the first week's start date: regular terms start in Mar/Sep, seasonal
+// terms in Jun-Jul (summer) and Dec-Jan (winter).
+export function termLabelFromTermStart(value) {
+  const day = parseDay(value);
+  if (!day) return "";
+  const { year, month } = day;
+  if (month >= 2 && month <= 5) return `${year}-1학기`;
+  if (month >= 6 && month <= 7) return `${year}-여름학기`;
+  if (month >= 8 && month <= 11) return `${year}-2학기`;
+  if (month === 12) return `${year}-겨울학기`;
+  return `${year - 1}-겨울학기`;
+}
+
+// Without week dates, any day of the term: Mar-Aug is the 1st, Sep-Feb the 2nd.
+export function termLabelFromAnyDay(value) {
+  const day = parseDay(value);
+  if (!day) return "";
+  const { year, month } = day;
+  if (month >= 3 && month <= 8) return `${year}-1학기`;
+  if (month >= 9) return `${year}-2학기`;
+  return `${year - 1}-2학기`;
+}
+
+export function resolveTermLabel({ termStart = "", fallbackDate = null } = {}) {
+  return termLabelFromTermStart(termStart) || termLabelFromAnyDay(fallbackDate || new Date());
+}
+
+// The term and course folder for a course home scan; the popup shows it and the
+// download plan uses the same one.
+export function termLabelForDiagnostic(diagnostic) {
+  return resolveTermLabel({
+    termStart: diagnostic?.courseMap?.termStart || "",
+    fallbackDate: diagnostic?.savedAt || diagnostic?.capturedAt || null
+  });
+}
+
+export function courseRootForDiagnostic(diagnostic) {
+  return buildCourseRoot(extractCourseName(diagnostic?.title), termLabelForDiagnostic(diagnostic));
+}
+
+export function buildCourseRoot(courseName, termLabel = "") {
+  const course = sanitizePathPart(courseName || "강의");
+  return termLabel ? `${DOWNLOAD_ROOT}/${sanitizePathPart(termLabel)}/${course}` : `${DOWNLOAD_ROOT}/${course}`;
+}
+
+export function weekFolderName(week) {
+  return isPlausibleCourseWeek(Number(week)) ? `${String(week).padStart(2, "0")}주차` : "미분류";
+}
+
+// The text saved next to a lecture video: "<title> (자막).md".
+export function subtitleNotePath(activity) {
+  return `${activity.targetBasePath} (자막).md`;
+}
+
+export function enrichPlannedActivity(activity, courseTitle, { termLabel = "" } = {}) {
   const courseName = sanitizePathPart(extractCourseName(courseTitle));
   const week = activity.week || inferWeekFromActivityTitle(activity.title);
-  const weekFolder = week ? `${String(week).padStart(2, "0")}주차` : "미분류";
-  const typeFolder =
-    activity.type === "vod"
-      ? "동영상"
-      : activity.type === "quiz"
-        ? "시험"
-        : activity.type === "assign" || activity.type === "assign-submission"
-          ? "과제"
-          : "학습자료";
+  const courseRoot = buildCourseRoot(courseName, termLabel);
+  const targetFolder = `${courseRoot}/${weekFolderName(week)}`;
   const title = sanitizePathPart(stripMaterialTitleSuffix(activity.title || activity.id || "untitled"));
   const planned = {
     ...activity,
     week,
     courseName,
-    targetFolder: `${courseName}/${weekFolder}/${typeFolder}`,
-    targetBasePath: `${courseName}/${weekFolder}/${typeFolder}/${title}`
+    courseRoot,
+    targetFolder,
+    targetBasePath: `${targetFolder}/${title}`
   };
 
   if (activity.type === "vod") {
     planned.requiredDownloads = ["video"];
-    planned.subtitlePolicy = "Save Korean subtitle and transcript when available; otherwise download video only.";
+    planned.subtitlePolicy = "Embed the Korean subtitle and save it as text when available; otherwise download video only.";
   }
 
   return planned;

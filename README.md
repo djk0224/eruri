@@ -46,4 +46,4 @@ The extension uses a Native Messaging helper to merge HLS `.m3u8` lectures into 
 ./native/install-native-host.sh <chrome-extension-id>
 ```
 
-Downloaded videos are written under `~/Downloads/eruri-collector/강의명/주차/동영상`.
+Downloads are written under `~/Downloads/이루리/<학기>/<강좌>/<주차>/`.

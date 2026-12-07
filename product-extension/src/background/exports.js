@@ -3,6 +3,7 @@
 import { isKoreanSubtitleUrl, isMediaSegmentUrl } from "./lib/classify.js";
 import {
   enrichPlannedActivity,
+  termLabelForDiagnostic,
   sanitizeFilename,
   unique,
   formatUrlList,
@@ -122,7 +123,7 @@ export async function exportSelectedCoursePlan(payload) {
   const selectedUrls = new Set(payload?.activityUrls || []);
   const selectedActivities = courseMap.activities.filter((activity) => {
     return selectedUrls.size > 0 && selectedUrls.has(activity.url);
-  }).map((activity) => enrichPlannedActivity(activity, lastDiagnostic.title));
+  }).map((activity) => enrichPlannedActivity(activity, lastDiagnostic.title, { termLabel: termLabelForDiagnostic(lastDiagnostic) }));
 
   const selectedByWeek = groupActivitiesByWeek(selectedActivities);
   const body = JSON.stringify(

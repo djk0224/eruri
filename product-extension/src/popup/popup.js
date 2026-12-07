@@ -1,569 +1,817 @@
-const statusNode = document.querySelector("#status");
-const courseTitleNode = document.querySelector("#courseTitle");
-const summaryNode = document.querySelector("#summary");
-const weekSelectorSection = document.querySelector("#weekSelectorSection");
-const weekListNode = document.querySelector("#weekList");
-const cancelDownloadsButton = document.querySelector("#cancelDownloads");
-const exportQuizReviewButton = document.querySelector("#exportQuizReview");
-const exportAssignButton = document.querySelector("#exportAssign");
-const buttons = Array.from(document.querySelectorAll("button")).filter(
-  (button) =>
-    button.id !== "cancelDownloads" &&
-    button.id !== "exportQuizReview" &&
-    button.id !== "exportAssign"
-);
+// Popup: the course's weeks as a syllabus-style list (week number on the left, items on
+// the right), a filter by kind, and a dock that holds the download button, then the
+// running download, then its result.
 
-document.querySelector("#scanPage").addEventListener("click", scanCurrentPage);
-document.querySelector("#exportQuizReview").addEventListener("click", exportQuizReview);
-document.querySelector("#exportAssign").addEventListener("click", exportAssign);
-document.querySelector("#runSelectedDownloads").addEventListener("click", runSelectedDownloads);
-document.querySelector("#cancelDownloads").addEventListener("click", cancelDownloads);
-document.querySelector("#selectAllWeeks").addEventListener("click", () => setWeekChecks(true));
-document.querySelector("#clearWeeks").addEventListener("click", () => setWeekChecks(false));
+const ERURI_HOME = "https://eruri.kangwon.ac.kr/";
+const SELECTION_KEY = "popupSelection";
+const DISMISSED_RUN_KEY = "popupDismissedRun";
 
-refresh();
-setInterval(() => {
-  refresh().catch(() => null);
-}, 1000);
+const KINDS = {
+  vod: "영상",
+  material: "자료",
+  quiz: "시험",
+  assign: "과제"
+};
+const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const ALERT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v6.5M12 17v.5"/></svg>';
+const STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/></svg>';
 
-async function scanCurrentPage() {
-  setBusy(true, "리스트 생성 중");
+const $ = (selector) => document.querySelector(selector);
+const ui = {
+  courseTitle: $("#courseTitle"),
+  listMeta: $("#listMeta"),
+  rescan: $("#rescan"),
+  pageActions: $("#pageActions"),
+  exportQuizReview: $("#exportQuizReview"),
+  exportAssign: $("#exportAssign"),
+  listView: $("#listView"),
+  filter: $("#filter"),
+  selectVisible: $("#selectVisible"),
+  weekList: $("#weekList"),
+  emptyState: $("#emptyState"),
+  emptyTitle: $("#emptyTitle"),
+  emptyText: $("#emptyText"),
+  emptyAction: $("#emptyAction"),
+  dock: $("#dock"),
+  selectionBar: $("#selectionBar"),
+  selectedSummary: $("#selectedSummary"),
+  clearSelection: $("#clearSelection"),
+  runButton: $("#runSelectedDownloads"),
+  dockHint: $("#dockHint"),
+  dockPath: $("#dockPath"),
+  openFolder: $("#openFolder"),
+  runPanel: $("#runPanel"),
+  toast: $("#toast")
+};
+
+const view = {
+  state: null,
+  activeTab: null,
+  listKey: "",
+  items: [],
+  filter: "all",
+  selected: new Set(),
+  dismissedRun: "",
+  savedIndex: {},
+  scanning: false,
+  starting: false,
+  toastTimer: null
+};
+
+ui.rescan.addEventListener("click", () => scanCurrentPage());
+ui.emptyAction.addEventListener("click", onEmptyAction);
+ui.exportQuizReview.addEventListener("click", () => runPageExport("EXPORT_QUIZ_REVIEW", "퀴즈 답안을 저장했어요"));
+ui.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "과제를 저장했어요"));
+ui.selectVisible.addEventListener("click", toggleVisible);
+ui.clearSelection.addEventListener("click", () => select(view.items.map((item) => item.url), false));
+ui.runButton.addEventListener("click", runSelectedDownloads);
+ui.openFolder.addEventListener("click", () => openFolder(view.state?.courseRoot || ""));
+ui.toast.querySelector(".toast-close").addEventListener("click", hideToast);
+
+init().catch((error) => showToast(friendlyError(error), "error"));
+
+async function init() {
+  const [tabs, stored] = await Promise.all([
+    chrome.tabs.query({ active: true, currentWindow: true }),
+    chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY])
+  ]);
+  view.activeTab = tabs[0] || null;
+  view.dismissedRun = stored[DISMISSED_RUN_KEY] || "";
+
+  const state = await sendMessage({ type: "GET_STATE" });
+  const saved = stored[SELECTION_KEY];
+  if (saved && sameCourse(saved.courseUrl, state.lastDiagnostic?.url)) {
+    view.selected = new Set(saved.urls || []);
+  }
+  render(state);
+  maybeAutoScan(state);
+
+  setInterval(() => {
+    sendMessage({ type: "GET_STATE" }).then(render).catch(() => null);
+  }, 1000);
+}
+
+// Opening the popup on a course home whose list we don't have builds it right away.
+function maybeAutoScan(state) {
+  const tabCourse = courseIdOf(view.activeTab?.url);
+  if (!tabCourse || state.runState?.status === "running") return;
+  if (courseIdOf(state.lastDiagnostic?.url) !== tabCourse || !hasCourseList(state.lastDiagnostic)) {
+    scanCurrentPage({ quiet: true });
+  }
+}
+
+// ---------------- render ----------------
+
+function render(state) {
+  view.state = state;
+  const diagnostic = state.lastDiagnostic;
+  const runState = state.runState || null;
+  const running = runState?.status === "running";
+  const hasList = hasCourseList(diagnostic);
+  const showRun = Boolean(runState) && runState.startedAt !== view.dismissedRun;
+
+  ui.listView.hidden = !hasList;
+  if (hasList) {
+    const key = listKeyOf(diagnostic);
+    if (key !== view.listKey) {
+      view.listKey = key;
+      buildList(diagnostic.courseMap);
+    }
+    paintRunMarks(showRun ? runState : null, state.savedIndex || {});
+    lockList(running);
+    paintSelection();
+  }
+
+  renderHeader(diagnostic, hasList);
+  renderPageActions(diagnostic);
+  renderEmpty(hasList, diagnostic);
+
+  ui.dock.hidden = !hasList && !showRun;
+  ui.selectionBar.hidden = showRun;
+  renderDockPath(hasList ? state.courseRoot : "");
+  renderRun(showRun ? runState : null);
+  placeToast();
+}
+
+function renderHeader(diagnostic, hasList) {
+  const name = hasList ? courseNameOf(diagnostic) : "";
+  ui.courseTitle.textContent = name || "강의 다운로드";
+  ui.courseTitle.title = name;
+
+  const counts = countKinds(view.items);
+  const savedAt = Date.parse(diagnostic?.savedAt || "");
+  const parts = [];
+  if (hasList) {
+    parts.push(...Object.entries(counts).map(([kind, n]) => `${KINDS[kind]} ${n}`));
+    const savedCount = view.items.filter((item) => isSaved(item.url)).length;
+    if (savedCount) parts.push(`${savedCount === view.items.length ? "모두" : `${savedCount}개`} 받음`);
+    if (Number.isFinite(savedAt)) parts.push(`${formatAgo(savedAt)} 업데이트`);
+  } else {
+    parts.push("Eruri Downloader");
+  }
+  ui.listMeta.textContent = parts.join(" · ");
+
+  ui.rescan.hidden = !hasList && !diagnostic;
+  ui.rescan.disabled = view.scanning;
+  ui.rescan.classList.toggle("is-busy", view.scanning);
+}
+
+function renderPageActions(diagnostic) {
+  const hasQuiz = Boolean(diagnostic?.quizReview?.questions?.length);
+  const assign = diagnostic?.assignPage;
+  const hasAssign = Boolean(assign && (assign.description || assign.submissions?.length));
+  ui.exportQuizReview.hidden = !hasQuiz;
+  ui.exportAssign.hidden = !hasAssign;
+  ui.pageActions.hidden = !hasQuiz && !hasAssign;
+}
+
+function renderEmpty(hasList, diagnostic) {
+  ui.emptyState.hidden = hasList;
+  if (hasList) return;
+
+  const url = view.activeTab?.url;
+  const onEruri = isEruri(url);
+  let title;
+  let text;
+  if (view.scanning) {
+    title = "목록을 만들고 있어요";
+    text = "강좌의 주차와 항목을 읽는 중이에요.";
+  } else if (!onEruri) {
+    title = "이루리에서 열어 주세요";
+    text = "강의실 첫 화면을 띄운 채로 확장 아이콘을 누르면\n주차별 목록이 바로 만들어져요.";
+  } else if (courseIdOf(url)) {
+    title = "이 강좌의 목록을 만들까요?";
+    text = "주차별 영상과 학습자료를 찾아서\n골라 받을 수 있게 정리해 드려요.";
+  } else {
+    title = "강의실 첫 화면으로 가 주세요";
+    text = diagnostic
+      ? "이 페이지에는 주차 목록이 없어요.\n강좌 홈에서 다시 만들어 주세요."
+      : "강좌 홈에서 열면 주차별 영상과 자료가\n자동으로 정리돼요.";
+  }
+  ui.emptyTitle.textContent = title;
+  ui.emptyText.textContent = "";
+  text.split("\n").forEach((line, index) => {
+    if (index) ui.emptyText.append(document.createElement("br"));
+    ui.emptyText.append(line);
+  });
+  ui.emptyAction.textContent = view.scanning ? "만드는 중…" : onEruri ? "이 페이지에서 목록 만들기" : "이루리 열기";
+  ui.emptyAction.disabled = view.scanning;
+}
+
+// ---------------- list ----------------
+
+function buildList(courseMap) {
+  view.items = [];
+  const weeks = (courseMap.weeks || [])
+    .map((week) => ({ ...week, entries: (week.activities || []).filter(isSelectable) }))
+    .filter((week) => week.entries.length);
+
+  ui.weekList.replaceChildren(
+    ...weeks.map((week) => {
+      const weekNo = Number(week.week) > 0 ? Number(week.week) : null;
+      const section = el("section", { className: "week" });
+
+      const num = el("button", { type: "button", className: "week-num" }, [
+        el("b", { textContent: weekNo ?? "–" }),
+        el("small", { textContent: "주차" })
+      ]);
+      num.title = "이 주차 전체 선택/해제";
+      num.addEventListener("click", () => {
+        const urls = visibleUrlsIn(section);
+        select(urls, !urls.every((url) => view.selected.has(url)));
+      });
+
+      const rows = el("ul", { className: "rows" });
+      for (const activity of week.entries) {
+        const item = { ...activity, kind: kindOf(activity.type), weekNo: weekNo ?? activity.week ?? null };
+        view.items.push(item);
+        rows.append(el("li", {}, [buildRow(item)]));
+      }
+
+      section.append(num, rows);
+      return section;
+    })
+  );
+
+  const known = new Set(view.items.map((item) => item.url));
+  view.selected = new Set([...view.selected].filter((url) => known.has(url)));
+  if (view.filter !== "all" && !view.items.some((item) => item.kind === view.filter)) view.filter = "all";
+  buildFilter();
+  applyFilter();
+}
+
+function buildRow(item) {
+  const box = el("input", { type: "checkbox", className: "check", checked: view.selected.has(item.url) });
+  box.dataset.url = item.url;
+  box.addEventListener("change", () => select([item.url], box.checked));
+
+  const { tag, title } = splitTag(item.title || "제목 없음");
+  const meta = el("span", { className: "row-meta" }, [
+    el("i", { className: `dot ${item.kind}` }),
+    document.createTextNode([KINDS[item.kind], tag].filter(Boolean).join(" · "))
+  ]);
+  const label = el("label", { className: "row" }, [
+    box,
+    el("span", { className: "row-text" }, [el("span", { className: "row-title", textContent: title, title: item.title || "" }), meta]),
+    el("span", { className: "row-state" })
+  ]);
+  label.dataset.url = item.url;
+  label.dataset.kind = item.kind;
+  label.dataset.title = item.title || "";
+  return label;
+}
+
+function buildFilter() {
+  const counts = countKinds(view.items);
+  const options = [["all", "전체", view.items.length], ...Object.entries(counts).map(([kind, n]) => [kind, KINDS[kind], n])];
+  ui.filter.replaceChildren(
+    ...options.map(([kind, label, n]) => {
+      const button = el("button", { type: "button" }, [document.createTextNode(label), el("span", { textContent: String(n) })]);
+      button.setAttribute("role", "radio");
+      button.dataset.kind = kind;
+      button.addEventListener("click", () => {
+        view.filter = kind;
+        applyFilter();
+        paintSelection();
+      });
+      return button;
+    })
+  );
+}
+
+function applyFilter() {
+  for (const button of ui.filter.children) {
+    button.setAttribute("aria-checked", String(button.dataset.kind === view.filter));
+  }
+  for (const row of ui.weekList.querySelectorAll(".row")) {
+    row.parentElement.hidden = view.filter !== "all" && row.dataset.kind !== view.filter;
+  }
+  for (const week of ui.weekList.querySelectorAll(".week")) {
+    week.hidden = !week.querySelector("li:not([hidden])");
+  }
+}
+
+function visibleUrlsIn(root) {
+  return [...root.querySelectorAll("li:not([hidden]) .row")].map((row) => row.dataset.url);
+}
+
+// ---------------- selection ----------------
+
+function select(urls, on) {
+  for (const url of urls) {
+    if (on) view.selected.add(url);
+    else view.selected.delete(url);
+  }
+  paintSelection();
+  chrome.storage.local
+    .set({ [SELECTION_KEY]: { courseUrl: view.state?.lastDiagnostic?.url || "", urls: [...view.selected] } })
+    .catch(() => null);
+}
+
+// With some items already saved, the bulk button picks only the ones not saved yet:
+// the usual weekly "get what's new" step is then one click.
+function bulkTarget() {
+  const visible = visibleUrlsIn(ui.weekList);
+  const fresh = visible.filter((url) => !isSaved(url));
+  const urls = fresh.length && fresh.length < visible.length ? fresh : visible;
+  return { urls, freshOnly: urls !== visible, allOn: urls.length > 0 && urls.every((url) => view.selected.has(url)) };
+}
+
+function toggleVisible() {
+  const { urls, allOn } = bulkTarget();
+  if (allOn) select(visibleUrlsIn(ui.weekList), false);
+  else select(urls, true);
+}
+
+function paintSelection() {
+  for (const box of ui.weekList.querySelectorAll(".check")) {
+    box.checked = view.selected.has(box.dataset.url);
+  }
+  for (const week of ui.weekList.querySelectorAll(".week")) {
+    const urls = [...week.querySelectorAll(".row")].map((row) => row.dataset.url);
+    const n = urls.filter((url) => view.selected.has(url)).length;
+    week.classList.toggle("all", n > 0 && n === urls.length);
+    week.classList.toggle("some", n > 0 && n < urls.length);
+    week.querySelector(".week-num small").textContent = n && n < urls.length ? `${n}/${urls.length}` : "주차";
+  }
+
+  const bulk = bulkTarget();
+  const kind = view.filter === "all" ? "" : `${KINDS[view.filter]} `;
+  ui.selectVisible.textContent = bulk.allOn
+    ? "선택 해제"
+    : bulk.freshOnly
+      ? `안 받은 ${kind}${bulk.urls.length}개 선택`
+      : `${kind}모두 선택`;
+
+  const chosen = view.items.filter((item) => view.selected.has(item.url));
+  const running = view.state?.runState?.status === "running";
+  ui.clearSelection.hidden = !chosen.length;
+  ui.selectedSummary.replaceChildren();
+  if (chosen.length) {
+    ui.selectedSummary.append(
+      el("strong", { textContent: `${chosen.length}개` }),
+      document.createTextNode(` 선택 · ${Object.entries(countKinds(chosen)).map(([kind, n]) => `${KINDS[kind]} ${n}`).join(", ")}`)
+    );
+  } else {
+    ui.selectedSummary.textContent = "받을 항목을 골라 주세요";
+  }
+  ui.runButton.textContent = chosen.length ? `${chosen.length}개 받기` : "받기";
+  ui.runButton.disabled = !chosen.length || view.starting || running;
+}
+
+function lockList(locked) {
+  for (const control of ui.weekList.querySelectorAll("input, .week-num")) control.disabled = locked;
+  ui.selectVisible.disabled = locked;
+}
+
+// ---------------- run ----------------
+
+function paintRunMarks(runState, savedIndex = {}) {
+  view.savedIndex = savedIndex;
+  const results = new Map();
+  for (const result of runState?.results || []) {
+    if (result.activity?.url) results.set(result.activity.url, result);
+  }
+  const current = runState?.status === "running" ? runState.current : "";
+
+  for (const row of ui.weekList.querySelectorAll(".row")) {
+    const result = results.get(row.dataset.url);
+    const active = !result && current && row.dataset.title === current;
+    const saved = isSaved(row.dataset.url);
+    const kind = result ? (result.ok === false ? "failed" : "done") : active ? "running" : saved ? "saved" : "";
+    row.classList.toggle("is-saved", saved && !result && !active);
+    const mark = row.querySelector(".row-state");
+    if (mark.dataset.kind !== kind) {
+      mark.dataset.kind = kind;
+      mark.className = `row-state${kind ? ` ${kind}` : ""}`;
+      mark.innerHTML = kind === "done" || kind === "saved" ? CHECK_SVG : kind === "failed" ? ALERT_SVG : "";
+    }
+    mark.title =
+      kind === "done"
+        ? result.skipped ? "이미 받아 둔 파일이 있어요" : "받았어요"
+        : kind === "failed"
+          ? `받지 못했어요: ${result.error || "알 수 없는 오류"}`
+          : kind === "saved"
+            ? `받아 둠 · ${formatDay(savedIndex[normalizeUrl(row.dataset.url)]?.at)}`
+            : "";
+    row.classList.toggle("is-running", Boolean(active));
+  }
+}
+
+function renderRun(runState) {
+  ui.runPanel.hidden = !runState;
+  if (!runState) {
+    ui.runPanel.replaceChildren();
+    ui.runPanel.dataset.key = "";
+    return;
+  }
+  if (runState.status === "running") renderRunning(runState);
+  else renderResult(runState);
+}
+
+function renderRunning(runState) {
+  const progress = runState.progress || {};
+  const total = Math.max(runState.total || 0, 1);
+  const finished = (runState.done || 0) + (runState.failed || 0);
+  const itemPercent = Math.max(0, Math.min(100, progress.percent || 0));
+  const overall = Math.min(100, ((finished + itemPercent / 100) / total) * 100);
+
+  let panel = ui.runPanel.querySelector(".running");
+  if (!panel) {
+    const cancel = el("button", { type: "button", className: "btn soft block", textContent: "그만 받기" });
+    cancel.addEventListener("click", () => cancelRun(cancel));
+    panel = el("div", { className: "running" }, [
+      el("div", { className: "run-head" }, [el("strong", { textContent: "받는 중" }), el("span")]),
+      el("p", { className: "run-current" }),
+      el("div", { className: "bar" }, [el("i")]),
+      el("div", { className: "run-meta" }, [el("span", { className: "step" }), el("span", { className: "time" })]),
+      cancel
+    ]);
+    ui.runPanel.replaceChildren(panel);
+    ui.runPanel.dataset.key = "";
+  }
+
+  panel.querySelector(".run-head span").textContent =
+    `${finished} / ${runState.total || 0}${runState.failed ? ` · 실패 ${runState.failed}` : ""}`;
+  const current = panel.querySelector(".run-current");
+  current.textContent = stripTag(runState.current || "") || "준비하고 있어요";
+  current.title = runState.current || "";
+  const bar = panel.querySelector(".bar");
+  bar.classList.toggle("is-waiting", Boolean(progress.indeterminate));
+  bar.firstChild.style.width = `${Math.max(overall, 3)}%`;
+  panel.querySelector(".step").textContent = [
+    progress.label || "진행 중",
+    progress.indeterminate ? "" : `${Math.round(itemPercent)}%`,
+    progress.speed || ""
+  ].filter(Boolean).join(" · ");
+  panel.querySelector(".time").textContent = formatElapsed(runState.startedAt);
+}
+
+function renderResult(runState) {
+  const key = `${runState.startedAt}|${runState.status}|${runState.done}|${runState.failed}|${view.selected.size}`;
+  if (ui.runPanel.dataset.key === key) return;
+  ui.runPanel.dataset.key = key;
+
+  const failures = (runState.results || []).filter((item) => item.ok === false);
+  const skipped = (runState.results || []).filter((item) => item.skipped).length;
+  const done = runState.done || 0;
+  const total = runState.total || 0;
+  const took = formatDuration(runState.startedAt, runState.finishedAt);
+
+  let mark = { cls: "", svg: CHECK_SVG };
+  let title = `${done}개 모두 받았어요`;
+  let sub = took;
+  if (skipped && skipped === done) {
+    title = "이미 다 받아 두었어요";
+    sub = `${skipped}개 모두 폴더에 있어요`;
+  } else if (skipped) {
+    title = `${done - skipped}개 받았어요`;
+    sub = `${skipped}개는 이미 있어서 건너뛰었어요${took ? ` · ${took}` : ""}`;
+  }
+  let message = "";
+  if (runState.status === "cancelled") {
+    mark = { cls: "neutral", svg: STOP_SVG };
+    title = "받기를 멈췄어요";
+    sub = `${done}개는 받아 두었어요`;
+  } else if (runState.status === "interrupted" || runState.status === "failed") {
+    mark = { cls: "bad", svg: ALERT_SVG };
+    title = runState.status === "interrupted" ? "받는 중에 멈췄어요" : "받기를 시작하지 못했어요";
+    sub = done ? `${done}개는 받아 두었어요` : "";
+    message = runState.error || "";
+  } else if (failures.length) {
+    mark = { cls: "bad", svg: ALERT_SVG };
+    title = `${failures.length}개를 받지 못했어요`;
+    sub = `${total}개 중 ${done}개 받음${took ? ` · ${took}` : ""}`;
+  }
+
+  const markNode = el("span", { className: `result-mark ${mark.cls}` });
+  markNode.innerHTML = mark.svg;
+  const children = [
+    el("div", { className: "result" }, [markNode, el("div", {}, [el("strong", { textContent: title }), sub ? el("span", { textContent: sub }) : ""])])
+  ];
+  if (message) children.push(el("p", { className: "run-message", textContent: message }));
+  if (failures.length) {
+    children.push(
+      el("ul", { className: "failures" }, failures.map((item) =>
+        el("li", {}, [
+          el("b", { textContent: `${item.activity?.week ? `${item.activity.week}주차 · ` : ""}${stripTag(item.activity?.title || "다운로드")}` }),
+          el("span", { textContent: item.error || "알 수 없는 오류" })
+        ])
+      ))
+    );
+  }
+
+  const actions = [];
+  const known = new Set(view.items.map((item) => item.url));
+  const failedUrls = failures.map((item) => item.activity?.url).filter((url) => known.has(url));
+  if (failedUrls.length) {
+    actions.push(button("btn primary", `${failedUrls.length}개 다시 고르기`, () => {
+      select(view.items.map((item) => item.url), false);
+      select(failedUrls, true);
+      dismissRun(runState);
+    }));
+  } else if (runState.status === "cancelled" || runState.status === "interrupted") {
+    const received = new Set((runState.results || []).filter((item) => item.ok !== false).map((item) => item.activity?.url));
+    const remaining = [...view.selected].filter((url) => !received.has(url));
+    if (remaining.length && received.size) {
+      actions.push(button("btn primary", `남은 ${remaining.length}개 고르기`, () => {
+        select([...received], false);
+        dismissRun(runState);
+      }));
+    }
+  }
+  const folder = commonFolder((runState.results || []).filter((item) => item.ok !== false).map((item) => item.activity?.targetFolder));
+  if (folder) actions.push(button("btn soft", "폴더 열기", () => openFolder(folder)));
+  const hasPrimary = actions.some((node) => node.classList.contains("primary"));
+  actions.push(button(`btn ${hasPrimary ? "soft" : "primary"}`, "확인", () => dismissRun(runState)));
+  children.push(el("div", { className: "run-actions" }, actions));
+  ui.runPanel.replaceChildren(...children);
+}
+
+function dismissRun(runState) {
+  view.dismissedRun = runState.startedAt || "";
+  chrome.storage.local.set({ [DISMISSED_RUN_KEY]: view.dismissedRun }).catch(() => null);
+  if (view.state) render(view.state);
+}
+
+// ---------------- actions ----------------
+
+async function onEmptyAction() {
+  if (!isEruri(view.activeTab?.url)) {
+    await chrome.tabs.create({ url: ERURI_HOME });
+    window.close();
+    return;
+  }
+  scanCurrentPage();
+}
+
+async function scanCurrentPage({ quiet = false } = {}) {
+  if (view.scanning) return;
+  view.scanning = true;
+  if (view.state) render(view.state);
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) throw new Error("활성 탭을 찾을 수 없습니다.");
-
-    await sendMessage({
-      type: "RUN_PAGE_DIAGNOSTIC",
-      payload: { tabId: tab.id }
-    }, false);
-    await refresh();
-    setStatus("리스트 생성 완료");
+    if (!tab?.id) throw new Error("지금 탭을 찾지 못했어요.");
+    view.activeTab = tab;
+    await sendMessage({ type: "RUN_PAGE_DIAGNOSTIC", payload: { tabId: tab.id } });
+    view.scanning = false;
+    const state = await sendMessage({ type: "GET_STATE" });
+    render(state);
+    if (hasCourseList(state.lastDiagnostic)) {
+      if (!quiet) showToast(`목록을 새로 만들었어요 · ${view.items.length}개`, "success");
+    } else if (!state.lastDiagnostic?.quizReview && !state.lastDiagnostic?.assignPage) {
+      showToast("이 페이지에서는 주차 목록을 찾지 못했어요", "info");
+    }
   } catch (error) {
-    setStatus(error.message);
+    showToast(friendlyError(error), "error");
   } finally {
-    setBusy(false);
-  }
-}
-
-async function refresh() {
-  const selectedActivityUrls = getSelectedActivityUrls();
-  const openWeeks = getOpenWeeks();
-  const state = await sendMessage({ type: "GET_STATE" }, false);
-  renderHeader(state.lastDiagnostic);
-  renderSummary(state.lastDiagnostic);
-  renderWeekSelector(state.lastDiagnostic?.courseMap || null, selectedActivityUrls, openWeeks);
-  renderRunStatus(state.runState || null);
-  renderFailedItems(state.runState || null);
-  renderQuizReviewAction(state.lastDiagnostic?.quizReview || null);
-  renderAssignAction(state.lastDiagnostic?.assignPage || null);
-}
-
-function renderQuizReviewAction(quizReview) {
-  const hasQuiz = Boolean(quizReview?.questions?.length);
-  exportQuizReviewButton.hidden = !hasQuiz;
-}
-
-function renderAssignAction(assignPage) {
-  const hasAssign = Boolean(
-    assignPage &&
-      (assignPage.description || assignPage.submissions?.length)
-  );
-  exportAssignButton.hidden = !hasAssign;
-}
-
-async function exportQuizReview() {
-  try {
-    await sendMessage({ type: "EXPORT_QUIZ_REVIEW" }, false);
-    setStatus("퀴즈 답안 MD 저장 완료");
-  } catch (error) {
-    setStatus(error.message);
-  }
-}
-
-async function exportAssign() {
-  try {
-    await sendMessage({ type: "EXPORT_ASSIGN" }, false);
-    setStatus("과제 저장 완료");
-  } catch (error) {
-    setStatus(error.message);
-  }
-}
-
-async function sendMessage(message, showBusy = true) {
-  if (showBusy) setBusy(true, "처리 중");
-  try {
-    const response = await chrome.runtime.sendMessage(message);
-    if (!response?.ok) throw new Error(response?.error || "요청 실패");
-    if (showBusy) setStatus("완료");
-    return response.result;
-  } catch (error) {
-    setStatus(error.message);
-    throw error;
-  } finally {
-    if (showBusy) setBusy(false);
+    view.scanning = false;
+    if (view.state) render(view.state);
   }
 }
 
 async function runSelectedDownloads() {
-  const selections = getSelectedActivities();
-  if (!selections.length) {
-    setStatus("항목을 선택하세요");
-    return;
-  }
+  const selections = view.items
+    .filter((item) => view.selected.has(item.url))
+    .map((item) => ({ url: item.url, week: item.weekNo }));
+  if (!selections.length) return;
 
-  await sendMessage({
-    type: "RUN_SELECTED_DOWNLOADS",
-    payload: { selections }
-  }, false);
-  await refresh();
-}
-
-async function cancelDownloads() {
-  cancelDownloadsButton.disabled = true;
+  view.starting = true;
+  paintSelection();
   try {
-    await sendMessage({ type: "CANCEL_DOWNLOAD_RUN" }, false);
-    setStatus("다운로드 취소됨");
-    await refresh();
+    await sendMessage({ type: "RUN_SELECTED_DOWNLOADS", payload: { selections } });
+    hideToast();
+    render(await sendMessage({ type: "GET_STATE" }));
   } catch (error) {
-    setStatus(error.message);
+    showToast(friendlyError(error), "error");
   } finally {
-    cancelDownloadsButton.disabled = false;
+    view.starting = false;
+    paintSelection();
   }
 }
 
-function getSelectedActivities() {
-  return Array.from(weekListNode.querySelectorAll("input[data-activity-url]:checked"))
-    .map((node) => ({
-      url: node.dataset.activityUrl,
-      week: parseSelectedWeek(node.dataset.selectedWeek)
-    }))
-    .filter((entry) => entry.url);
+async function cancelRun(control) {
+  control.disabled = true;
+  control.textContent = "멈추는 중…";
+  try {
+    await sendMessage({ type: "CANCEL_DOWNLOAD_RUN" });
+    render(await sendMessage({ type: "GET_STATE" }));
+  } catch (error) {
+    showToast(friendlyError(error), "error");
+    control.disabled = false;
+    control.textContent = "그만 받기";
+  }
 }
 
-function getSelectedActivityUrls() {
-  return getSelectedActivities().map((entry) => entry.url);
+async function openFolder(folder) {
+  try {
+    await sendMessage({ type: "OPEN_SAVED_FOLDER", payload: { folder } });
+  } catch (error) {
+    showToast(friendlyError(error), "error");
+  }
 }
 
-function parseSelectedWeek(value) {
-  const week = Number(value);
-  return Number.isFinite(week) && week > 0 ? week : null;
+function renderDockPath(courseRoot) {
+  ui.dockHint.hidden = !courseRoot;
+  const parts = String(courseRoot || "").split("/").filter(Boolean);
+  ui.dockPath.textContent = parts.join(" › ");
+  ui.dockPath.title = `다운로드/${parts.join("/")}/주차 폴더`;
 }
 
-function renderHeader(diagnostic) {
-  courseTitleNode.textContent = extractCourseDisplayName(diagnostic?.title) || "강의 다운로드";
+async function runPageExport(type, done) {
+  try {
+    await sendMessage({ type });
+    showToast(done, "success");
+  } catch (error) {
+    showToast(friendlyError(error), "error");
+  }
 }
 
-function extractCourseDisplayName(title) {
-  return (title || "")
+async function sendMessage(message) {
+  const response = await chrome.runtime.sendMessage(message);
+  if (!response?.ok) throw new Error(response?.error || "요청에 실패했어요.");
+  return response.result;
+}
+
+// ---------------- toast ----------------
+
+function showToast(text, tone = "info") {
+  clearTimeout(view.toastTimer);
+  ui.toast.className = `toast ${tone}`;
+  ui.toast.querySelector(".toast-text").textContent = text;
+  ui.toast.hidden = false;
+  placeToast();
+  // Errors stay until closed so they can be read; everything else fades on its own.
+  if (tone !== "error") view.toastTimer = setTimeout(hideToast, 3200);
+}
+
+function hideToast() {
+  clearTimeout(view.toastTimer);
+  ui.toast.hidden = true;
+}
+
+function placeToast() {
+  const dockHeight = ui.dock.hidden ? 0 : ui.dock.offsetHeight;
+  ui.toast.style.setProperty("--toast-bottom", `${dockHeight + 12}px`);
+}
+
+function friendlyError(error) {
+  const message = `${error?.message || error || ""}`;
+  if (/Receiving end does not exist|Could not establish connection/i.test(message)) {
+    return "페이지와 연결하지 못했어요. 이루리 페이지를 새로고침한 뒤 다시 시도해 주세요.";
+  }
+  if (/native messaging host not found|Access to the specified native messaging host is forbidden/i.test(message)) {
+    return "다운로드 도우미가 설치되어 있지 않아요. 설치 안내를 따라 도우미를 설치해 주세요.";
+  }
+  if (/unsupported message type/i.test(message)) {
+    return "다운로드 도우미가 예전 버전이에요. 최신 도우미로 다시 설치해 주세요.";
+  }
+  if (/Cannot access|chrome:\/\//i.test(message)) {
+    return "이 페이지에서는 쓸 수 없어요. 이루리 강의실을 열어 주세요.";
+  }
+  return message || "알 수 없는 오류가 났어요.";
+}
+
+// ---------------- helpers ----------------
+
+function normalizeUrl(url) {
+  return String(url || "").replace(/&amp;/g, "&");
+}
+
+function isSaved(url) {
+  return Boolean(view.savedIndex?.[normalizeUrl(url)]);
+}
+
+// The deepest folder all these paths share ("이루리/2026-2학기/운영체제/03주차").
+function commonFolder(folders) {
+  const lists = folders.filter(Boolean).map((folder) => folder.split("/"));
+  if (!lists.length) return "";
+  const shared = [];
+  for (let i = 0; i < lists[0].length; i += 1) {
+    if (!lists.every((parts) => parts[i] === lists[0][i])) break;
+    shared.push(lists[0][i]);
+  }
+  return shared.join("/");
+}
+
+function formatDay(time) {
+  const date = new Date(time || "");
+  return Number.isNaN(date.getTime()) ? "" : `${date.getMonth() + 1}월 ${date.getDate()}일`;
+}
+
+function hasCourseList(diagnostic) {
+  return Boolean(diagnostic?.courseMap?.weeks?.some((week) => (week.activities || []).some(isSelectable)));
+}
+
+function listKeyOf(diagnostic) {
+  const urls = (diagnostic.courseMap.activities || []).map((item) => item.url).join("|");
+  let hash = 0;
+  for (let i = 0; i < urls.length; i += 1) hash = (hash * 31 + urls.charCodeAt(i)) | 0;
+  return `${diagnostic.url}#${urls.length}:${hash}`;
+}
+
+function courseNameOf(diagnostic) {
+  return (diagnostic?.title || "")
     .replace(/^강좌:\s*/, "")
     .replace(/\s*\|\s*강원대학교LXP\s*$/, "")
-    .trim();
+    .trim() || "강좌";
 }
 
-function renderSummary(diagnostic) {
-  if (!diagnostic) {
-    summaryNode.textContent = "아직 다운로드 리스트가 없습니다.";
-    return;
-  }
-
-  const courseMap = diagnostic.courseMap?.summary;
-  const quizReview = diagnostic.quizReview;
-  const assignPage = diagnostic.assignPage;
-  summaryNode.innerHTML = "";
-  const dl = document.createElement("dl");
-
-  if (assignPage) {
-    const submissionCount = assignPage.submissions?.length || 0;
-    appendMetric(
-      dl,
-      "과제",
-      `${assignPage.title || "과제"} · 설명 ${assignPage.description ? "있음" : "없음"} · 제출 ${submissionCount}개`
-    );
-  }
-
-  if (quizReview?.questions?.length) {
-    appendMetric(dl, "퀴즈 검토", `${quizReview.title || "퀴즈"} · ${quizReview.questionCount}문항`);
-    if (quizReview.summary?.["성적"]) {
-      appendMetric(dl, "성적", quizReview.summary["성적"]);
-    }
-  }
-
-  if (dl.childElementCount) {
-    summaryNode.append(dl);
-  }
-
-  if (courseMap) {
-    appendCourseSummaryMetrics(summaryNode, diagnostic);
+function courseIdOf(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname !== "eruri.kangwon.ac.kr" || parsed.pathname !== "/course/view.php") return "";
+    return parsed.searchParams.get("id") || "";
+  } catch {
+    return "";
   }
 }
 
-function appendCourseSummaryMetrics(parent, diagnostic) {
-  const courseMap = diagnostic.courseMap?.summary;
-  const grid = document.createElement("div");
-  grid.className = "summary-metrics-grid";
-
-  const left = document.createElement("dl");
-  appendMetric(left, "강의 VOD", `${courseMap?.vods || 0}개`);
-  appendMetric(left, "학습자료", `${courseMap?.materials || 0}개`);
-
-  const right = document.createElement("dl");
-  appendMetric(right, "시험", `${countListActivities(diagnostic, "quiz")}개`);
-  appendMetric(right, "과제", `${countListActivities(diagnostic, "assign")}개`);
-
-  grid.append(left, right);
-  parent.append(grid);
+function sameCourse(a, b) {
+  const id = courseIdOf(a);
+  return Boolean(id) && id === courseIdOf(b);
 }
 
-function countListActivities(diagnostic, type) {
-  return (diagnostic?.courseMap?.activities || []).filter(
-    (activity) => activity.type === type && isSelectableActivity(activity)
-  ).length;
-}
-
-function renderWeekSelector(courseMap, selectedActivityUrls = [], openWeeks = []) {
-  weekListNode.innerHTML = "";
-  const selectedSet = new Set(selectedActivityUrls);
-  const openSet = new Set(openWeeks);
-
-  if (!courseMap?.weeks?.length) {
-    weekSelectorSection.hidden = true;
-    return;
-  }
-
-  weekSelectorSection.hidden = false;
-  for (const week of courseMap.weeks) {
-    const vodCount = week.activities.filter((item) => item.type === "vod").length;
-    const materialCount = week.activities.filter((item) => item.type === "material" || item.type === "file").length;
-    const quizCount = week.activities.filter((item) => item.type === "quiz" && isSelectableActivity(item)).length;
-    const assignCount = week.activities.filter((item) => item.type === "assign" && isSelectableActivity(item)).length;
-    if (!vodCount && !materialCount && !quizCount && !assignCount) continue;
-
-    const details = document.createElement("details");
-    details.className = "week-group";
-    if (openSet.has(String(week.week || 0))) details.open = true;
-
-    const summary = document.createElement("summary");
-    summary.className = "week-summary";
-
-    const weekCheckbox = document.createElement("input");
-    weekCheckbox.type = "checkbox";
-    weekCheckbox.dataset.week = String(week.week || 0);
-    weekCheckbox.addEventListener("click", (event) => {
-      event.stopPropagation();
-      setWeekActivityChecks(details, weekCheckbox.checked);
-    });
-
-    const title = document.createElement("span");
-    title.className = "week-title";
-    title.textContent = week.title;
-
-    const count = document.createElement("span");
-    count.className = "week-count";
-    count.textContent = formatWeekActivityCount({ vodCount, materialCount, quizCount, assignCount });
-
-    summary.append(weekCheckbox, title, count);
-
-    const itemList = document.createElement("div");
-    itemList.className = "week-items";
-
-    for (const activity of week.activities.filter(isSelectableActivity)) {
-      itemList.append(createActivityOption(activity, weekCheckbox, selectedSet, week.week));
-    }
-
-    details.append(summary, itemList);
-    weekListNode.append(details);
-    syncWeekCheckbox(weekCheckbox);
+function isEruri(url) {
+  try {
+    return new URL(url).hostname === "eruri.kangwon.ac.kr";
+  } catch {
+    return false;
   }
 }
 
-function createActivityOption(activity, weekCheckbox, selectedSet = new Set(), weekNumber = null) {
-  const label = document.createElement("label");
-  label.className = "activity-option";
+function kindOf(type) {
+  if (type === "file") return "material";
+  if (type === "assign-submission") return "assign";
+  return KINDS[type] ? type : "material";
+}
 
-  const checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.checked = selectedSet.has(activity.url);
-  checkbox.dataset.activityUrl = activity.url;
-  checkbox.dataset.selectedWeek = String(weekNumber || activity.week || "");
-  checkbox.addEventListener("change", () => {
-    syncWeekCheckbox(weekCheckbox);
-  });
-
-  const type = document.createElement("span");
-  type.className = `activity-type ${activity.type}`;
-  type.textContent = activityTypeLabel(activity.type);
-
-  const main = document.createElement("span");
-  main.className = "activity-main";
-
-  const title = document.createElement("span");
-  title.className = "activity-title";
-  title.textContent = activity.title;
-  main.append(title);
-
-  const noteText = activityNoteText(activity);
-  if (noteText) {
-    const note = document.createElement("span");
-    note.className = "activity-note";
-    note.textContent = noteText;
-    main.append(note);
+function countKinds(items) {
+  const counts = {};
+  for (const item of items) {
+    const kind = item.kind || kindOf(item.type);
+    counts[kind] = (counts[kind] || 0) + 1;
   }
-
-  label.append(checkbox, type, main);
-  return label;
+  return Object.fromEntries(Object.keys(KINDS).filter((kind) => counts[kind]).map((kind) => [kind, counts[kind]]));
 }
 
-function formatWeekActivityCount({ vodCount, materialCount, quizCount, assignCount }) {
-  const parts = [];
-  if (vodCount) parts.push(`VOD ${vodCount}`);
-  if (materialCount) parts.push(`자료 ${materialCount}`);
-  if (quizCount) parts.push(`시험 ${quizCount}`);
-  if (assignCount) parts.push(`과제 ${assignCount}`);
-  return parts.join(" / ") || "항목 없음";
+// "[참고] 수업 녹화 영상" -> tag "참고", title "수업 녹화 영상"
+function splitTag(text) {
+  const match = text.match(/^\[([^\]]{1,10})\]\s*(.+)$/);
+  return match ? { tag: match[1], title: match[2] } : { tag: "", title: text };
 }
 
-function activityTypeLabel(type) {
-  switch (type) {
-    case "vod":
-      return "영상";
-    case "material":
-    case "file":
-      return "자료";
-    case "quiz":
-      return "시험";
-    case "assign":
-    case "assign-submission":
-      return "과제";
-    default:
-      return "항목";
-  }
+function stripTag(text) {
+  return splitTag(text).title;
 }
 
-function activityNoteText(activity) {
-  switch (activity.type) {
-    case "vod":
-      return "자막·스크립트 있으면 함께, 없으면 영상만";
-    case "assign":
-      return "설명 MD와 제출 파일 저장";
-    case "quiz":
-      return "응시 검토 답안 MD 저장";
-    default:
-      return "";
-  }
-}
-
-function getOpenWeeks() {
-  return Array.from(weekListNode.querySelectorAll("details.week-group[open] input[data-week]"))
-    .map((node) => node.dataset.week);
-}
-
-function renderRunStatus(runState) {
-  const node = document.querySelector("#runStatus");
-  const isRunning = runState?.status === "running";
-  cancelDownloadsButton.hidden = !isRunning;
-  cancelDownloadsButton.disabled = false;
-  document.querySelector("#runSelectedDownloads").disabled = isRunning;
-
-  if (!runState) {
-    node.hidden = true;
-    node.textContent = "";
-    document.querySelector("#runSelectedDownloads").disabled = false;
-    return;
-  }
-
-  node.hidden = false;
-  const statusLabel = {
-    running: "실행 중",
-    finished: "완료",
-    failed: "실패",
-    cancelled: "취소됨",
-    interrupted: "중단됨"
-  }[runState.status] || runState.status;
-
-  const parts = [
-    `상태: ${statusLabel}`,
-    `완료: ${runState.done}/${runState.total}`,
-    `실패: ${runState.failed}`
-  ];
-  if (runState.current) parts.push(`현재: ${runState.current}`);
-
-  const progress = runState.progress;
-  const progressPercent = Math.max(0, Math.min(100, progress?.percent || 0));
-  const isIndeterminate = Boolean(progress?.indeterminate);
-  const isActive = runState.status === "running" && progressPercent < 100 && isIndeterminate;
-  const elapsedText = formatElapsed(runState.startedAt);
-  const updatedText = formatUpdated(progress?.updatedAt || runState.updatedAt);
-  const progressDetails = [
-    progress?.label || "진행 중",
-    isIndeterminate ? `${progressPercent}% · 대기 중` : `${progressPercent}%`,
-    progress?.speed || "",
-    elapsedText ? `경과 ${elapsedText}` : "",
-    updatedText ? `최근 업데이트 ${updatedText}` : ""
-  ].filter(Boolean);
-  const progressHtml = progress
-    ? `<div class="progress-wrap${isActive ? " is-active" : ""}"><div class="progress-bar" style="width: ${progressPercent}%"></div></div><div class="progress-text">${progressDetails.map(escapeHtml).join(" · ")}</div>`
-    : "";
-  node.innerHTML = `<div>${parts.map(escapeHtml).join(" · ")}</div>${progressHtml}`;
-}
-
-function renderFailedItems(runState) {
-  const node = document.querySelector("#failedItems");
-  const failures = collectFailedResults(runState);
-
-  if (!failures.length) {
-    node.hidden = true;
-    node.innerHTML = "";
-    return;
-  }
-
-  node.hidden = false;
-  node.replaceChildren();
-
-  const heading = document.createElement("p");
-  heading.className = "failed-items-title";
-  heading.textContent = `실패 ${failures.length}건`;
-  node.append(heading);
-
-  const list = document.createElement("ul");
-  list.className = "failed-items-list";
-
-  for (const item of failures) {
-    list.append(createFailedItemNode(item));
-  }
-
-  node.append(list);
-}
-
-function collectFailedResults(runState) {
-  if (!runState) return [];
-
-  const itemFailures = (runState.results || []).filter((item) => item.ok === false);
-
-  if (runState.error && runState.status === "interrupted") {
-    return [
-      ...itemFailures,
-      { activity: { title: "다운로드 실행", type: "other" }, error: runState.error }
-    ];
-  }
-
-  if (itemFailures.length) return itemFailures;
-
-  if (runState.error && runState.status === "failed") {
-    return [{
-      activity: { title: "다운로드 실행", type: "other" },
-      error: runState.error
-    }];
-  }
-
-  return [];
-}
-
-function createFailedItemNode(item) {
-  const li = document.createElement("li");
-  li.className = "failed-item";
-
-  const title = document.createElement("div");
-  title.className = "failed-item-title";
-
-  const activity = item.activity || {};
-  const typeLabel = activityTypeLabel(activity.type);
-  const weekLabel = activity.week ? `${String(activity.week).padStart(2, "0")}주차 · ` : "";
-  title.textContent = `${weekLabel}${typeLabel} · ${activity.title || "알 수 없음"}`;
-
-  const error = document.createElement("div");
-  error.className = "failed-item-error";
-  error.textContent = item.error || "알 수 없는 오류";
-
-  li.append(title, error);
-  return li;
-}
-
-function formatElapsed(value) {
-  const startedAt = Date.parse(value || "");
-  if (!Number.isFinite(startedAt)) return "";
-  const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  if (minutes <= 0) return `${remainder}초`;
-  return `${minutes}분 ${String(remainder).padStart(2, "0")}초`;
-}
-
-function formatUpdated(value) {
-  const updatedAt = Date.parse(value || "");
-  if (!Number.isFinite(updatedAt)) return "";
-  const seconds = Math.max(0, Math.floor((Date.now() - updatedAt) / 1000));
-  if (seconds < 3) return "방금";
-  if (seconds < 60) return `${seconds}초 전`;
-  return `${Math.floor(seconds / 60)}분 전`;
-}
-
-function setWeekChecks(checked) {
-  weekListNode.querySelectorAll("input[type='checkbox']").forEach((node) => {
-    node.checked = checked;
-    node.indeterminate = false;
-  });
-}
-
-function setWeekActivityChecks(details, checked) {
-  details.querySelectorAll("input[data-activity-url]").forEach((node) => {
-    node.checked = checked;
-  });
-  const weekCheckbox = details.querySelector("input[data-week]");
-  if (weekCheckbox) {
-    weekCheckbox.checked = checked;
-    weekCheckbox.indeterminate = false;
-  }
-}
-
-function syncWeekCheckbox(weekCheckbox) {
-  const details = weekCheckbox.closest("details");
-  const items = Array.from(details.querySelectorAll("input[data-activity-url]"));
-  const checked = items.filter((item) => item.checked).length;
-  weekCheckbox.checked = checked > 0 && checked === items.length;
-  weekCheckbox.indeterminate = checked > 0 && checked < items.length;
-}
-
-function isSelectableActivity(activity) {
+function isSelectable(activity) {
   if (!activity?.url) return false;
-
-  if (activity.type === "vod" || activity.type === "material" || activity.type === "file" || activity.type === "assign-submission") {
-    return true;
-  }
-
+  if (["vod", "material", "file", "assign-submission"].includes(activity.type)) return true;
   if (activity.type === "quiz" || activity.type === "assign") {
     if (/[?&]lang=(ko|en)\b/i.test(activity.url)) return false;
-    if (/^(한국어|English)\s*[\u200e(]/u.test(activity.title || "")) return false;
+    if (/^(한국어|English)\s*[‎(]/u.test(activity.title || "")) return false;
     return /\/mod\/(quiz|assign)\/view\.php\?id=\d+/i.test(activity.url.replace(/&amp;/g, "&"));
   }
-
   return false;
 }
 
-function appendMetric(dl, label, value) {
-  const dt = document.createElement("dt");
-  dt.textContent = label;
-  const dd = document.createElement("dd");
-  dd.textContent = value || "-";
-  dl.append(dt, dd);
+function formatAgo(time) {
+  const seconds = Math.max(0, Math.floor((Date.now() - time) / 1000));
+  if (seconds < 60) return "방금";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}분 전`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}시간 전`;
+  return `${Math.floor(seconds / 86400)}일 전`;
 }
 
-function setBusy(isBusy, text) {
-  buttons.forEach((button) => {
-    button.disabled = isBusy;
-  });
-  if (text) setStatus(text);
+function formatElapsed(startedAt) {
+  const start = Date.parse(startedAt || "");
+  return Number.isFinite(start) ? formatSeconds(Math.max(0, Math.floor((Date.now() - start) / 1000))) : "";
 }
 
-function setStatus(text) {
-  statusNode.textContent = text;
+function formatDuration(startedAt, finishedAt) {
+  const start = Date.parse(startedAt || "");
+  const end = Date.parse(finishedAt || "");
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return "";
+  return `${formatSeconds(Math.max(0, Math.floor((end - start) / 1000)))} 걸렸어요`;
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    "\"": "&quot;",
-    "'": "&#39;"
-  })[char]);
+function formatSeconds(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes >= 60) return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
+  return minutes ? `${minutes}분 ${String(rest).padStart(2, "0")}초` : `${rest}초`;
+}
+
+function button(className, text, onClick) {
+  const node = el("button", { type: "button", className, textContent: text });
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) node[key] = value;
+  node.append(...children.filter((child) => child !== ""));
+  return node;
 }

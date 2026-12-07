@@ -175,8 +175,28 @@
         others: uniqueActivities.filter((item) => item.type === "other").length
       },
       weeks,
-      activities: uniqueActivities
+      activities: uniqueActivities,
+      termStart: collectTermStart()
     };
+  }
+
+  // Week headers carry their date range ("15주차 2026-12-08 ~ 2026-12-14"). The
+  // course home often shows only the current weeks, so the first week's start is
+  // counted back from the week number; it tells which term the course belongs to.
+  function collectTermStart() {
+    const headers = document.querySelectorAll(".csms-box-header, li.section .sectionname, li.section .date");
+    const starts = [];
+    for (const node of headers) {
+      const text = (node.textContent || "").replace(/\s+/g, " ");
+      const date = text.match(/(\d{4})[-.](\d{1,2})[-.](\d{1,2})/);
+      if (!date) continue;
+      const week = Number(text.match(/(\d{1,2})\s*주차/)?.[1] || 1);
+      const start = Date.UTC(Number(date[1]), Number(date[2]) - 1, Number(date[3]));
+      if (!Number.isFinite(start) || week < 1 || week > MAX_PLAUSIBLE_COURSE_WEEK) continue;
+      starts.push(start - (week - 1) * 7 * 24 * 3600 * 1000);
+    }
+    if (!starts.length) return "";
+    return new Date(Math.min(...starts)).toISOString().slice(0, 10);
   }
 
   function isCourseActivityUrl(url) {

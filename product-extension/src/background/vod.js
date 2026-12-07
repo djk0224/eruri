@@ -1,7 +1,7 @@
 // Lecture video (VOD) collection: capture the HLS/subtitle URLs, then hand off to the helper.
 
 import { isCaptureReady } from "./lib/classify.js";
-import { getMaterialFolderPath, sanitizePathPart } from "./lib/paths.js";
+import { subtitleNotePath } from "./lib/paths.js";
 import { buildSubtitleMarkdown, buildTranscriptText } from "./lib/text.js";
 import { downloadHlsWithNativeHelper, writeTextWithNativeHelper } from "./native.js";
 import {
@@ -46,46 +46,26 @@ export async function collectVod(activity) {
     await closeRunTab(tab.id);
     tab = null;
 
-    const downloads = [];
-    let videoDownload = null;
+    if (!hlsUrl) throw new Error("영상 주소를 찾지 못했습니다. 강의 페이지에서 재생이 시작되는지 확인하세요.");
+
+    // The Korean subtitle goes into the .mp4 as a track; a readable copy of it
+    // (or of the page transcript) sits next to the video as "<title> (자막).md".
+    const videoDownload = await downloadHlsWithNativeHelper(activity, hlsUrl, koSubtitleUrl || "");
+    const files = [`${activity.targetBasePath}.mp4`];
+    const downloads = [videoDownload];
+
+    let noteText = "";
     if (koSubtitleUrl) {
-      if (hlsUrl) {
-        videoDownload = await downloadHlsWithNativeHelper(activity, hlsUrl, koSubtitleUrl);
-      }
-
       await updateActivityProgress(activity, { label: "자막 저장 중", percent: PROGRESS_STAGE.SUBTITLE_SAVE, indeterminate: false });
-      const subtitleText = await fetchText(koSubtitleUrl);
-      downloads.push(await writeTextWithNativeHelper(`${activity.targetBasePath}.ko.vtt`, subtitleText));
-
-      const subtitleMarkdown = buildSubtitleMarkdown(subtitleText, koSubtitleUrl, activity);
-      downloads.push(await writeTextWithNativeHelper(
-        `${getMaterialFolderPath(activity)}/${sanitizePathPart(activity.title)}.subtitle.md`,
-        subtitleMarkdown
-      ));
-    } else if (hlsUrl) {
-      videoDownload = await downloadHlsWithNativeHelper(activity, hlsUrl, "");
+      noteText = buildSubtitleMarkdown(await fetchText(koSubtitleUrl), koSubtitleUrl, activity);
+    } else if (transcriptText) {
+      noteText = transcriptText;
     }
-
-    if (transcriptText) {
-      downloads.push(await writeTextWithNativeHelper(`${activity.targetBasePath}.transcript.md`, transcriptText));
+    if (noteText) {
+      const notePath = subtitleNotePath(activity);
+      downloads.push(await writeTextWithNativeHelper(notePath, noteText));
+      files.push(notePath);
     }
-
-    await updateActivityProgress(activity, { label: "메타데이터 저장 중", percent: PROGRESS_STAGE.META_SAVE, indeterminate: false });
-    const metadata = {
-      activity,
-      hlsUrl,
-      koSubtitleUrl,
-      videoDownload,
-      transcriptFound: Boolean(transcriptText),
-      subtitleFound: Boolean(koSubtitleUrl),
-      videoOnly: !koSubtitleUrl,
-      capturedRequests: tabRequests,
-      diagnostic
-    };
-    downloads.push(await writeTextWithNativeHelper(`${activity.targetBasePath}.metadata.json`, JSON.stringify(metadata, null, 2)));
-
-    if (!hlsUrl) throw new Error("HLS m3u8 URL was not captured.");
-    if (!videoDownload) throw new Error("Video download did not complete.");
 
     return {
       activity,
@@ -97,6 +77,7 @@ export async function collectVod(activity) {
       transcriptFound: Boolean(transcriptText),
       subtitleFound: Boolean(koSubtitleUrl),
       videoOnly: !koSubtitleUrl,
+      files,
       downloads,
       finishedAt: new Date().toISOString()
     };

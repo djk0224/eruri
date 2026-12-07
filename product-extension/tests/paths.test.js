@@ -10,7 +10,12 @@ import {
   extractUbfileModuleId,
   filenameFromDisposition,
   formatWeekFolder,
-  getMaterialFolderPath,
+  buildCourseRoot,
+  courseRootForDiagnostic,
+  resolveTermLabel,
+  subtitleNotePath,
+  termLabelFromAnyDay,
+  termLabelFromTermStart,
   groupActivitiesByWeek,
   inferCourseNameFromLinks,
   inferWeekFromActivityTitle,
@@ -125,21 +130,52 @@ test("mergeMaterialDownloadInfo keeps unique candidates from both sides", () => 
   assert.equal(mergeMaterialDownloadInfo(null, { a: 1 }).a, 1);
 });
 
-test("enrichPlannedActivity builds course/week/type folders", () => {
+test("enrichPlannedActivity puts a week's files in one folder under 이루리/term/course", () => {
   const vod = enrichPlannedActivity(
     { type: "vod", title: "[2주차] 프로세스", url: "https://x/vod" },
-    "강좌: 운영체제 | 강원대학교LXP"
+    "강좌: 운영체제 | 강원대학교LXP",
+    { termLabel: "2026-2학기" }
   );
-  assert.equal(vod.targetFolder, "운영체제/02주차/동영상");
-  assert.equal(vod.targetBasePath, "운영체제/02주차/동영상/[2주차] 프로세스");
+  assert.equal(vod.courseRoot, "이루리/2026-2학기/운영체제");
+  assert.equal(vod.targetFolder, "이루리/2026-2학기/운영체제/02주차");
+  assert.equal(vod.targetBasePath, "이루리/2026-2학기/운영체제/02주차/[2주차] 프로세스");
+  assert.equal(subtitleNotePath(vod), "이루리/2026-2학기/운영체제/02주차/[2주차] 프로세스 (자막).md");
   assert.deepEqual(vod.requiredDownloads, ["video"]);
 
-  const quiz = enrichPlannedActivity({ type: "quiz", title: "퀴즈", week: 7 }, "강좌: 운영체제");
-  assert.equal(quiz.targetFolder, "운영체제/07주차/시험");
+  const quiz = enrichPlannedActivity({ type: "quiz", title: "퀴즈", week: 7 }, "강좌: 운영체제", { termLabel: "2026-2학기" });
+  assert.equal(quiz.targetFolder, "이루리/2026-2학기/운영체제/07주차", "no 시험/과제/학습자료 split");
 
   const other = enrichPlannedActivity({ type: "resource", title: "공지" }, "");
-  assert.equal(other.targetFolder, "강의/미분류/학습자료");
-  assert.equal(getMaterialFolderPath(vod), "운영체제/02주차/학습자료");
+  assert.equal(other.targetFolder, "이루리/강의/미분류", "no term known: course right under 이루리");
+});
+
+test("term labels come from the first week's start date", () => {
+  assert.equal(termLabelFromTermStart("2026-03-02"), "2026-1학기");
+  assert.equal(termLabelFromTermStart("2026-02-26"), "2026-1학기");
+  assert.equal(termLabelFromTermStart("2026-06-23"), "2026-여름학기");
+  assert.equal(termLabelFromTermStart("2026-09-01"), "2026-2학기");
+  assert.equal(termLabelFromTermStart("2026-08-31"), "2026-2학기");
+  assert.equal(termLabelFromTermStart("2026-12-22"), "2026-겨울학기");
+  assert.equal(termLabelFromTermStart("2027-01-04"), "2026-겨울학기");
+  assert.equal(termLabelFromTermStart(""), "");
+});
+
+test("without week dates the term is guessed from the scan day", () => {
+  assert.equal(termLabelFromAnyDay("2026-12-08T03:00:00Z"), "2026-2학기");
+  assert.equal(termLabelFromAnyDay("2027-01-15T03:00:00Z"), "2026-2학기");
+  assert.equal(termLabelFromAnyDay("2026-04-10T03:00:00Z"), "2026-1학기");
+  assert.equal(resolveTermLabel({ termStart: "2026-09-01", fallbackDate: "2027-05-01" }), "2026-2학기");
+  assert.equal(resolveTermLabel({ termStart: "", fallbackDate: "2027-05-01T00:00:00Z" }), "2027-1학기");
+});
+
+test("course roots are sanitized and shared by the popup and the plan", () => {
+  assert.equal(buildCourseRoot("C/C++ 프로그래밍", "2026-2학기"), "이루리/2026-2학기/C_C++ 프로그래밍");
+  const diagnostic = {
+    title: "강좌: 운영체제 | 강원대학교LXP",
+    savedAt: "2026-12-08T03:00:00Z",
+    courseMap: { termStart: "2026-09-01", activities: [] }
+  };
+  assert.equal(courseRootForDiagnostic(diagnostic), "이루리/2026-2학기/운영체제");
 });
 
 test("groupActivitiesByWeek sorts weeks and puts unknown weeks last", () => {

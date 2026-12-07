@@ -8,41 +8,68 @@
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
-    <main>
-      <header>
-        <div class="header-main">
-          <p class="header-brand">Eruri Downloader</p>
+    <div class="app">
+      <header class="top">
+        <div class="top-text">
           <h1 id="courseTitle">강의 다운로드</h1>
+          <p id="listMeta" class="top-meta"></p>
         </div>
-        <span id="status">대기 중</span>
+        <button id="rescan" type="button" class="round-btn" title="지금 페이지에서 목록 다시 만들기" aria-label="목록 다시 만들기" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2"/></svg>
+        </button>
       </header>
 
-      <section class="actions">
-        <button id="scanPage" type="button">다운로드 리스트 생성</button>
-        <button id="exportQuizReview" type="button" class="secondary wide" hidden>퀴즈 답안 MD 저장</button>
-        <button id="exportAssign" type="button" class="secondary wide" hidden>과제 저장</button>
+      <section id="pageActions" class="page-card" hidden>
+        <p>이 페이지에서 바로 저장할 수 있어요</p>
+        <div class="page-card-buttons">
+          <button id="exportQuizReview" type="button" class="btn soft" hidden>퀴즈 답안 저장</button>
+          <button id="exportAssign" type="button" class="btn soft" hidden>과제 저장</button>
+        </div>
       </section>
 
-      <section>
-        <h2>다운로드 리스트</h2>
-        <div id="summary" class="summary">아직 다운로드 리스트가 없습니다.</div>
+      <section id="listView" class="list-view" hidden>
+        <div class="toolbar">
+          <div id="filter" class="segmented" role="radiogroup" aria-label="종류"></div>
+          <button id="selectVisible" type="button" class="text-btn">모두 선택</button>
+        </div>
+        <div id="weekList" class="weeks"></div>
       </section>
 
-      <section id="weekSelectorSection" hidden>
-        <div class="section-head">
-          <h2>다운로드 주차 선택</h2>
-          <div class="mini-actions">
-            <button id="selectAllWeeks" type="button" class="compact secondary">전체</button>
-            <button id="clearWeeks" type="button" class="compact secondary">해제</button>
+      <section id="emptyState" class="empty" hidden>
+        <div class="empty-body">
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 9h17M8 13h5M8 16h8"/></svg>
+          </div>
+          <h2 id="emptyTitle">강좌 홈에서 목록을 만들어 주세요</h2>
+          <p id="emptyText"></p>
+        </div>
+        <button id="emptyAction" type="button" class="btn primary block">이 페이지에서 목록 만들기</button>
+      </section>
+
+      <footer id="dock" class="dock" hidden>
+        <div id="selectionBar">
+          <div class="dock-line">
+            <span id="selectedSummary">받을 항목을 골라 주세요</span>
+            <button id="clearSelection" type="button" class="text-btn" hidden>선택 해제</button>
+          </div>
+          <button id="runSelectedDownloads" type="button" class="btn primary block" disabled>받기</button>
+          <div id="dockHint" class="dock-hint">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+            <span id="dockPath"></span>
+            <button id="openFolder" type="button" class="link-btn">폴더 열기</button>
           </div>
         </div>
-        <div id="weekList" class="week-list"></div>
-        <button id="runSelectedDownloads" type="button" class="wide primary">선택 다운로드 실행</button>
-        <button id="cancelDownloads" type="button" class="wide danger" hidden>다운로드 취소</button>
-        <div id="runStatus" class="run-status" hidden></div>
-        <div id="failedItems" class="failed-items" hidden></div>
-      </section>
-    </main>
+        <div id="runPanel" class="run" hidden></div>
+      </footer>
+
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+        <span class="toast-mark" aria-hidden="true"></span>
+        <p class="toast-text"></p>
+        <button type="button" class="toast-close" aria-label="알림 닫기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>
+        </button>
+      </div>
+    </div>
 
     <script type="module" src="popup.js"></script>
   </body>

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -314,5 +315,79 @@ func TestDownloadFileRejectsHTTPErrors(t *testing.T) {
 	err := downloadFile(context.Background(), server.URL, filepath.Join(t.TempDir(), "x.vtt"), nil)
 	if err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestStatPathsReportsSavedFiles(t *testing.T) {
+	downloads := useFakeHome(t)
+	messages := captureMessages(t)
+	saved := filepath.Join(downloads, "이루리", "2026-2학기", "운영체제", "03주차", "프로세스.mp4")
+	if err := os.MkdirAll(filepath.Dir(saved), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(saved, []byte("video"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(filepath.Dir(saved), "빈 파일.mp4")
+	if err := os.WriteFile(empty, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := []string{
+		"이루리/2026-2학기/운영체제/03주차/프로세스.mp4",
+		"이루리/2026-2학기/운영체제/03주차/빈 파일.mp4",
+		"이루리/2026-2학기/운영체제/04주차/스레드.mp4",
+		"이루리/2026-2학기/운영체제/03주차",
+	}
+	if err := handle(context.Background(), Message{Type: "STAT", Paths: paths}); err != nil {
+		t.Fatal(err)
+	}
+	got := messages()
+	if len(got) != 1 || got[0]["ok"] != true {
+		t.Fatalf("unexpected response: %v", got)
+	}
+	exists := got[0]["exists"].(map[string]any)
+	want := map[string]bool{paths[0]: true, paths[1]: false, paths[2]: false, paths[3]: false}
+	for path, expected := range want {
+		if exists[path] != expected {
+			t.Errorf("exists[%q] = %v, want %v", path, exists[path], expected)
+		}
+	}
+}
+
+func TestOpenFolderFallsBackToNearestExistingParent(t *testing.T) {
+	downloads := useFakeHome(t)
+	messages := captureMessages(t)
+	course := filepath.Join(downloads, "이루리", "2026-2학기", "운영체제")
+	if err := os.MkdirAll(course, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	var opened []string
+	previous := openFolderCommand
+	openFolderCommand = func(dir string) *exec.Cmd {
+		opened = append(opened, dir)
+		exe, _ := os.Executable()
+		return exec.Command(exe, "-test.run=^$")
+	}
+	t.Cleanup(func() { openFolderCommand = previous })
+
+	cases := map[string]string{
+		"이루리/2026-2학기/운영체제":      course,
+		"이루리/2026-2학기/운영체제/09주차": course,
+		"이루리/2027-1학기/자료구조/01주차": filepath.Join(downloads, "이루리"),
+		"../../outside": downloads,
+	}
+	for relative, want := range cases {
+		opened = nil
+		if err := handle(context.Background(), Message{Type: "OPEN_FOLDER", OutputPath: relative}); err != nil {
+			t.Fatalf("%s: %v", relative, err)
+		}
+		if len(opened) != 1 || opened[0] != want {
+			t.Errorf("%s opened %v, want %s", relative, opened, want)
+		}
+	}
+	if n := len(messages()); n != len(cases) {
+		t.Errorf("got %d responses, want %d", n, len(cases))
 	}
 }

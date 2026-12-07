@@ -30,6 +30,7 @@ type Message struct {
 	Text            string            `json:"text"`
 	DurationSeconds float64           `json:"durationSeconds"`
 	Headers         map[string]string `json:"headers"`
+	Paths           []string          `json:"paths"`
 }
 
 type Response map[string]any
@@ -87,6 +88,10 @@ func handle(ctx context.Context, msg Message) error {
 		return writeText(msg)
 	case "DOWNLOAD_HLS":
 		return downloadHLS(ctx, msg)
+	case "STAT":
+		return statPaths(msg)
+	case "OPEN_FOLDER":
+		return openFolder(msg)
 	default:
 		return fmt.Errorf("unsupported message type: %s", msg.Type)
 	}
@@ -179,6 +184,58 @@ func downloadHLS(ctx context.Context, msg Message) error {
 
 	info, _ := os.Stat(output)
 	return sendMessage(Response{"ok": true, "output": output, "bytes": fileSize(info)})
+}
+
+// statPaths reports which Downloads-relative paths already hold a non-empty file,
+// so the extension can skip lectures that were saved on an earlier run.
+func statPaths(msg Message) error {
+	exists := make(map[string]bool, len(msg.Paths))
+	for _, relative := range msg.Paths {
+		info, err := os.Stat(resolveOutputPath(relative))
+		exists[relative] = err == nil && !info.IsDir() && info.Size() > 0
+	}
+	return sendMessage(Response{"ok": true, "exists": exists})
+}
+
+// nearestExistingDir walks up from a Downloads-relative folder to the closest one
+// that exists, stopping at Downloads itself.
+func nearestExistingDir(relative string) string {
+	root := resolveOutputPath("")
+	dir := resolveOutputPath(relative)
+	for {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if dir == root || parent == dir || !strings.HasPrefix(parent, root) {
+			return root
+		}
+		dir = parent
+	}
+}
+
+// openFolderCommand is swapped out in tests so they don't open windows.
+var openFolderCommand = func(dir string) *exec.Cmd {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("explorer.exe", dir)
+	case "darwin":
+		return exec.Command("open", dir)
+	default:
+		return exec.Command("xdg-open", dir)
+	}
+}
+
+func openFolder(msg Message) error {
+	dir := nearestExistingDir(msg.OutputPath)
+	cmd := openFolderCommand(dir)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// The file manager outlives the helper; explorer.exe also exits non-zero on
+	// success, so its status isn't meaningful.
+	_ = cmd.Process.Release()
+	return sendMessage(Response{"ok": true, "opened": dir})
 }
 
 // partialPath keeps the real extension last so ffmpeg still picks the container

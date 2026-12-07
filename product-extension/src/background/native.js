@@ -90,3 +90,22 @@ export async function writeTextWithNativeHelper(outputPath, text) {
   }
   return response;
 }
+
+// Which of these Downloads-relative paths exist. Resolves to null when the helper
+// can't answer (not installed, or an older helper without STAT).
+export async function statWithNativeHelper(paths) {
+  try {
+    const response = await chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { type: "STAT", paths });
+    return response?.ok ? response.exists || {} : null;
+  } catch {
+    return null;
+  }
+}
+
+// Opens a Downloads-relative folder (or its nearest existing parent) in the
+// system file manager.
+export async function openFolderWithNativeHelper(outputPath) {
+  const response = await chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { type: "OPEN_FOLDER", outputPath });
+  if (!response?.ok) throw new Error(response?.error || "폴더를 열지 못했어요.");
+  return response;
+}
