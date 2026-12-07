@@ -223,6 +223,7 @@ export function resolveTermLabel({ termStart = "", fallbackDate = null } = {}) {
 // The term and course folder for a course home scan; the popup shows it and the
 // download plan uses the same one.
 export function termLabelForDiagnostic(diagnostic) {
+  if (diagnostic?.courseMap?.termLabel) return diagnostic.courseMap.termLabel;
   return resolveTermLabel({
     termStart: diagnostic?.courseMap?.termStart || "",
     fallbackDate: diagnostic?.savedAt || diagnostic?.capturedAt || null

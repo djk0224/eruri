@@ -19,6 +19,17 @@
       return true;
     }
 
+    if (message?.type === "SCAN_COURSE") {
+      scanCourseFromHere(message.course)
+        .then((diagnostic) => {
+          chrome.runtime.sendMessage({ type: "SAVE_DIAGNOSTIC", payload: diagnostic }, () => {
+            sendResponse({ ok: true, result: diagnostic });
+          });
+        })
+        .catch((error) => sendResponse({ ok: false, error: error.message }));
+      return true;
+    }
+
     if (message?.type !== "RUN_PAGE_DIAGNOSTIC") return false;
 
     collectPageDiagnostic()
@@ -83,20 +94,48 @@
     const url = new URL(location.href);
     if (url.searchParams.get("mode") !== "sections") {
       try {
-        const sectionsUrl = `${location.origin}/course/view.php?id=${url.searchParams.get("id")}&mode=sections`;
-        const response = await fetch(sectionsUrl, { credentials: "include" });
-        if (response.ok) {
-          const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-          const full = collectCourseMap(null, doc);
-          if (full?.activities?.length >= (here?.activities?.length || 0)) {
-            return { ...full, termStart, source: "sections" };
-          }
+        const doc = await fetchWeeklyView(url.searchParams.get("id"));
+        const full = collectCourseMap(null, doc);
+        if (full?.activities?.length >= (here?.activities?.length || 0)) {
+          return { ...full, termStart, source: "sections" };
         }
       } catch {
         /* keep what this page shows */
       }
     }
     return here ? { ...here, termStart, source: "page" } : null;
+  }
+
+  async function fetchWeeklyView(courseId) {
+    const response = await fetch(`${location.origin}/course/view.php?id=${encodeURIComponent(courseId)}&mode=sections`, {
+      credentials: "include"
+    });
+    if (!response.ok) throw new Error(`강좌를 불러오지 못했어요 (${response.status})`);
+    return new DOMParser().parseFromString(await response.text(), "text/html");
+  }
+
+  // Builds another course's list from this page (the main page's course picker)
+  // without leaving it: its weekly view is fetched and read here.
+  async function scanCourseFromHere(course) {
+    const id = String(course?.id || "");
+    if (!/^\d+$/.test(id)) throw new Error("강좌를 알 수 없어요.");
+    const doc = await fetchWeeklyView(id);
+    const courseMap = collectCourseMap(null, doc);
+    if (!courseMap) throw new Error("이 강좌에서 받을 항목을 찾지 못했어요.");
+    return {
+      url: `${location.origin}/course/view.php?id=${id}`,
+      title: doc.title || course.title || "",
+      capturedAt: new Date().toISOString(),
+      links: [],
+      readFrom: location.href,
+      courseMap: { ...courseMap, termLabel: course.term || "", source: "sections-remote" }
+    };
+  }
+
+  // "2026년 2학기 교과과정 …" on the main page's course cards -> "2026-2학기".
+  function termLabelFromText(text) {
+    const match = String(text || "").match(/(\d{4})\s*년\s*(1|2|여름|겨울)\s*(?:계절)?\s*학기/);
+    return match ? `${match[1]}-${match[2]}학기` : "";
   }
 
   function isCourseHomePage() {
@@ -115,13 +154,17 @@
       // professor's initial or the term and campus.
       const named = (node.getAttribute("title") || "").replace(/\s+/g, " ").trim();
       const text = textOf(node).replace(/\s+/g, " ").trim();
+      const term = termLabelFromText(text);
       const known = byId.get(id);
-      if (!known) byId.set(id, { id, url: `${location.origin}/course/view.php?id=${id}`, title: named || text, named: Boolean(named) });
-      else if (named && !known.named) Object.assign(known, { title: named, named: true });
+      if (!known) byId.set(id, { id, url: `${location.origin}/course/view.php?id=${id}`, title: named || text, named: Boolean(named), term });
+      else {
+        if (named && !known.named) Object.assign(known, { title: named, named: true });
+        if (term && !known.term) known.term = term;
+      }
     }
     return [...byId.values()]
       .filter((course) => course.title && !/^\d{1,2}\s*주차/.test(course.title))
-      .map(({ id, url, title }) => ({ id, url, title }))
+      .map(({ id, url, title, term }) => ({ id, url, title, term }))
       .slice(0, 30);
   }
 

@@ -185,3 +185,24 @@ test("a main-page list saved by an older version is not shown as a course", asyn
   assert.equal(state.lastDiagnostic, null);
   assert.equal(state.courseRoot, "");
 });
+
+test("a course read from the main page becomes the list and keeps the main page", async () => {
+  const mainUrl = "https://eruri.kangwon.ac.kr/";
+  await saveDiagnostic(
+    { url: mainUrl, title: "메인 | 강원대학교LXP", courses: [{ id: "18381", title: "운영체제", term: "2026-2학기" }] },
+    { id: 1, url: mainUrl, title: "메인" }
+  );
+  const remote = {
+    url: "https://eruri.kangwon.ac.kr/course/view.php?id=18381",
+    title: "강좌: 운영체제 | 강원대학교LXP",
+    readFrom: mainUrl,
+    links: [],
+    courseMap: { termLabel: "2026-2학기", weeks: [{ week: 1 }], activities: [{ url: "https://x/vod", week: 1 }] }
+  };
+  await saveDiagnostic(remote, { id: 1, url: mainUrl, title: "메인" });
+
+  assert.equal(store.lastDiagnostic.url, remote.url, "the picked course is the list");
+  assert.equal(store.pageDiagnostic.url, mainUrl, "the main page's course picker stays");
+  const state = await getState();
+  assert.equal(state.courseRoot, "이루리/2026-2학기/운영체제");
+});

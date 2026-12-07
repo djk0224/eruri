@@ -118,12 +118,14 @@ export async function saveDiagnostic(payload, tab) {
 
   // pageDiagnostic is whatever page was scanned last (quiz review, assignment...);
   // lastDiagnostic, the course list, changes only when a course home is scanned.
-  const storageUpdate = { pageDiagnostic: diagnostic };
+  // A course read from another page (the main page's picker) is not that page.
+  const storageUpdate = diagnostic.readFrom ? {} : { pageDiagnostic: diagnostic };
   if (isCourseHomeDiagnostic(diagnostic)) {
     storageUpdate.lastDiagnostic = diagnostic;
     storageUpdate.courseHomeContext = {
       courseName: extractCourseName(diagnostic.title),
       termStart: diagnostic.courseMap?.termStart || "",
+      termLabel: diagnostic.courseMap?.termLabel || "",
       url: diagnostic.url || tab?.url || "",
       capturedAt: diagnostic.capturedAt || diagnostic.savedAt
     };
@@ -158,6 +160,8 @@ export async function resolveCourseFolderName({
 // that from when the course home was read.
 export async function resolveCourseTermLabel(diagnostic = null) {
   const { courseHomeContext = null } = await chrome.storage.local.get("courseHomeContext");
+  const explicit = diagnostic?.courseMap?.termLabel || courseHomeContext?.termLabel;
+  if (explicit) return explicit;
   return resolveTermLabel({
     termStart: diagnostic?.courseMap?.termStart || courseHomeContext?.termStart || "",
     fallbackDate: courseHomeContext?.capturedAt || diagnostic?.savedAt || null

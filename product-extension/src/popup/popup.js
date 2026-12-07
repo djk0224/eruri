@@ -5,6 +5,7 @@
 const ERURI_HOME = "https://eruri.kangwon.ac.kr/";
 const SELECTION_KEY = "popupSelection";
 const DISMISSED_RUN_KEY = "popupDismissedRun";
+const PICKED_COURSE_KEY = "popupPickedCourse";
 
 const KINDS = {
   vod: "영상",
@@ -21,6 +22,7 @@ const ui = {
   courseTitle: $("#courseTitle"),
   listMeta: $("#listMeta"),
   rescan: $("#rescan"),
+  backToCourses: $("#backToCourses"),
   pageActions: $("#pageActions"),
   exportQuizReview: $("#exportQuizReview"),
   exportAssign: $("#exportAssign"),
@@ -56,11 +58,13 @@ const view = {
   savedIndex: {},
   scanning: false,
   opening: "",
+  picked: null,
   starting: false,
   toastTimer: null
 };
 
-ui.rescan.addEventListener("click", () => scanCurrentPage());
+ui.rescan.addEventListener("click", () => (pickedHere() ? openCourse(view.picked, { refresh: true }) : scanCurrentPage()));
+ui.backToCourses.addEventListener("click", () => pickCourse(null));
 ui.emptyAction.addEventListener("click", onEmptyAction);
 ui.exportQuizReview.addEventListener("click", () => runPageExport("EXPORT_QUIZ_REVIEW", "퀴즈 답안을 저장했어요"));
 ui.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "과제를 저장했어요"));
@@ -75,10 +79,11 @@ init().catch((error) => showToast(friendlyError(error), "error"));
 async function init() {
   const [tabs, stored] = await Promise.all([
     chrome.tabs.query({ active: true, currentWindow: true }),
-    chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY])
+    chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY, PICKED_COURSE_KEY])
   ]);
   view.activeTab = tabs[0] || null;
   view.dismissedRun = stored[DISMISSED_RUN_KEY] || "";
+  view.picked = stored[PICKED_COURSE_KEY] || null;
 
   const state = await sendMessage({ type: "GET_STATE" });
   const saved = stored[SELECTION_KEY];
@@ -115,9 +120,13 @@ function render(state) {
   const diagnostic = state.lastDiagnostic;
   const runState = state.runState || null;
   const running = runState?.status === "running";
-  // On the main page the popup is a course picker, even with a list saved.
-  const picking = isEruriMain(view.activeTab?.url);
+  // On the main page the popup is a course picker; a course picked there shows its
+  // list here too, with a way back to the picker.
+  const onMain = isEruriMain(view.activeTab?.url);
+  const pickedShown = onMain && pickedHere() && courseIdOf(diagnostic?.url) === view.picked.id;
+  const picking = onMain && !pickedShown;
   const hasList = !picking && hasCourseList(diagnostic);
+  ui.backToCourses.hidden = !onMain || picking;
   const showRun = Boolean(runState) && runState.startedAt !== view.dismissedRun;
 
   ui.listView.hidden = !hasList;
@@ -188,7 +197,9 @@ function renderEmpty(hasList, diagnostic, courses) {
     ui.emptyTitle.textContent = view.opening
       ? `${view.opening} 여는 중…`
       : courses.length ? "어느 강좌를 받을까요?" : view.scanning ? "강좌를 찾고 있어요" : "강좌를 찾지 못했어요";
-    ui.emptyText.textContent = courses.length ? "강좌를 누르면 주차별 목록을 만들어 드려요." : "";
+    ui.emptyText.textContent = view.opening
+      ? "주차별 학습 목록을 읽는 중이에요."
+      : courses.length ? "강좌를 누르면 주차별 목록을 바로 보여 드려요." : "";
     ui.emptyAction.textContent = view.scanning ? "찾는 중…" : "다시 찾기";
     ui.emptyAction.disabled = view.scanning;
     return;
@@ -580,27 +591,51 @@ function renderCourses(courses, diagnostic) {
   );
 }
 
-// Opens the course home in this tab, then builds its list once it has loaded.
-async function openCourse(course) {
+// Builds the course's list from the main page without leaving it: the page reads
+// the course's weekly view in the background.
+async function openCourse(course, { refresh = false } = {}) {
   const tabId = view.activeTab?.id;
-  if (typeof tabId !== "number" || view.opening) return;
-  view.opening = course.title;
+  if (typeof tabId !== "number" || view.opening || view.scanning) return;
+  const listed = view.state?.lastDiagnostic;
+  if (!refresh && courseIdOf(listed?.url) === course.id && hasCourseList(listed) && isFresh(listed)) {
+    await pickCourse(course);
+    return;
+  }
+  if (refresh) view.scanning = true;
+  else view.opening = course.title;
   if (view.state) render(view.state);
   try {
-    await chrome.tabs.update(tabId, { url: course.url });
-    const started = Date.now();
-    let tab = null;
-    do {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      tab = await chrome.tabs.get(tabId);
-    } while ((tab.status !== "complete" || courseIdOf(tab.url) !== course.id) && Date.now() - started < 20000);
-    view.activeTab = tab;
+    await sendMessage({ type: "SCAN_COURSE", payload: { tabId, course } });
+    await pickCourse(course, { render: false });
+    const state = await sendMessage({ type: "GET_STATE" });
+    view.opening = "";
+    view.scanning = false;
+    render(state);
+    if (refresh) showToast(`목록을 새로 만들었어요 · ${view.items.length}개`, "success");
   } catch (error) {
     showToast(friendlyError(error), "error");
   } finally {
     view.opening = "";
+    view.scanning = false;
+    if (view.state) render(view.state);
   }
-  await scanCurrentPage({ quiet: true });
+}
+
+async function pickCourse(course, { render: paint = true } = {}) {
+  view.picked = course ? { id: course.id, title: course.title, url: course.url, term: course.term || "" } : null;
+  await chrome.storage.local.set({ [PICKED_COURSE_KEY]: view.picked }).catch(() => null);
+  if (paint && view.state) render(view.state);
+}
+
+// A course picked on the main page, while the popup is on the main page.
+function pickedHere() {
+  return Boolean(view.picked?.id) && isEruriMain(view.activeTab?.url);
+}
+
+// Lists older than this are rebuilt when their course is picked again.
+function isFresh(diagnostic) {
+  const at = Date.parse(diagnostic?.savedAt || diagnostic?.capturedAt || "");
+  return Number.isFinite(at) && Date.now() - at < 10 * 60 * 1000;
 }
 
 async function onEmptyAction() {
