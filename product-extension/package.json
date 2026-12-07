@@ -1,0 +1,9 @@
+{
+  "name": "eruri-lecture-downloader",
+  "private": true,
+  "description": "Marks src/ as ES modules for Node so the background modules can be unit-tested. Chrome ignores this file.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/"
+  }
+}

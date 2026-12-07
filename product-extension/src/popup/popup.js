@@ -376,7 +376,8 @@ function renderRunStatus(runState) {
     running: "실행 중",
     finished: "완료",
     failed: "실패",
-    cancelled: "취소됨"
+    cancelled: "취소됨",
+    interrupted: "중단됨"
   }[runState.status] || runState.status;
 
   const parts = [
@@ -437,6 +438,14 @@ function collectFailedResults(runState) {
   if (!runState) return [];
 
   const itemFailures = (runState.results || []).filter((item) => item.ok === false);
+
+  if (runState.error && runState.status === "interrupted") {
+    return [
+      ...itemFailures,
+      { activity: { title: "다운로드 실행", type: "other" }, error: runState.error }
+    ];
+  }
+
   if (itemFailures.length) return itemFailures;
 
   if (runState.error && runState.status === "failed") {
