@@ -18,6 +18,7 @@ import {
   shouldCaptureRequest
 } from "./background/state.js";
 import { runPageDiagnosticForTab } from "./background/tabs.js";
+import { openSavedFolder } from "./background/saved.js";
 
 // A run lives only in this service worker's memory. If the worker restarts while
 // storage still says "running", that run is gone and would block new runs forever.
@@ -97,6 +98,8 @@ async function handleMessage(message, sender) {
       return startSelectedDownloads(message.payload);
     case "CANCEL_DOWNLOAD_RUN":
       return cancelActiveDownloadRun();
+    case "OPEN_SAVED_FOLDER":
+      return openSavedFolder(message.payload);
     case "RUN_PAGE_DIAGNOSTIC":
       return runPageDiagnosticForTab(message.payload?.tabId);
     default:

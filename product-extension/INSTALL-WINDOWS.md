@@ -62,8 +62,7 @@ C:\EruriDownloader\
 다운로드 저장:
 
 ```text
-C:\Users\<사용자>\Downloads\<강의명>\<주차>\동영상
-C:\Users\<사용자>\Downloads\<강의명>\<주차>\학습자료
+C:\Users\<사용자>\Downloads\이루리\<학기>\<강좌>\<주차>
 ```
 
 ## 수동 설치 (PowerShell)

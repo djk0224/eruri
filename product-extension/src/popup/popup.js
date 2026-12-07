@@ -38,6 +38,8 @@ const ui = {
   clearSelection: $("#clearSelection"),
   runButton: $("#runSelectedDownloads"),
   dockHint: $("#dockHint"),
+  dockPath: $("#dockPath"),
+  openFolder: $("#openFolder"),
   runPanel: $("#runPanel"),
   toast: $("#toast")
 };
@@ -50,6 +52,7 @@ const view = {
   filter: "all",
   selected: new Set(),
   dismissedRun: "",
+  savedIndex: {},
   scanning: false,
   starting: false,
   toastTimer: null
@@ -62,6 +65,7 @@ ui.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "
 ui.selectVisible.addEventListener("click", toggleVisible);
 ui.clearSelection.addEventListener("click", () => select(view.items.map((item) => item.url), false));
 ui.runButton.addEventListener("click", runSelectedDownloads);
+ui.openFolder.addEventListener("click", () => openFolder(view.state?.courseRoot || ""));
 ui.toast.querySelector(".toast-close").addEventListener("click", hideToast);
 
 init().catch((error) => showToast(friendlyError(error), "error"));
@@ -113,7 +117,7 @@ function render(state) {
       view.listKey = key;
       buildList(diagnostic.courseMap);
     }
-    paintRunMarks(showRun ? runState : null);
+    paintRunMarks(showRun ? runState : null, state.savedIndex || {});
     lockList(running);
     paintSelection();
   }
@@ -124,7 +128,7 @@ function render(state) {
 
   ui.dock.hidden = !hasList && !showRun;
   ui.selectionBar.hidden = showRun;
-  ui.dockHint.textContent = hasList ? `다운로드 › ${courseNameOf(diagnostic)} › 주차별 폴더에 저장돼요` : "";
+  renderDockPath(hasList ? state.courseRoot : "");
   renderRun(showRun ? runState : null);
   placeToast();
 }
@@ -139,6 +143,8 @@ function renderHeader(diagnostic, hasList) {
   const parts = [];
   if (hasList) {
     parts.push(...Object.entries(counts).map(([kind, n]) => `${KINDS[kind]} ${n}`));
+    const savedCount = view.items.filter((item) => isSaved(item.url)).length;
+    if (savedCount) parts.push(`${savedCount === view.items.length ? "모두" : `${savedCount}개`} 받음`);
     if (Number.isFinite(savedAt)) parts.push(`${formatAgo(savedAt)} 업데이트`);
   } else {
     parts.push("Eruri Downloader");
@@ -302,9 +308,19 @@ function select(urls, on) {
     .catch(() => null);
 }
 
+// With some items already saved, the bulk button picks only the ones not saved yet:
+// the usual weekly "get what's new" step is then one click.
+function bulkTarget() {
+  const visible = visibleUrlsIn(ui.weekList);
+  const fresh = visible.filter((url) => !isSaved(url));
+  const urls = fresh.length && fresh.length < visible.length ? fresh : visible;
+  return { urls, freshOnly: urls !== visible, allOn: urls.length > 0 && urls.every((url) => view.selected.has(url)) };
+}
+
 function toggleVisible() {
-  const urls = visibleUrlsIn(ui.weekList);
-  select(urls, !urls.every((url) => view.selected.has(url)));
+  const { urls, allOn } = bulkTarget();
+  if (allOn) select(visibleUrlsIn(ui.weekList), false);
+  else select(urls, true);
 }
 
 function paintSelection() {
@@ -319,10 +335,13 @@ function paintSelection() {
     week.querySelector(".week-num small").textContent = n && n < urls.length ? `${n}/${urls.length}` : "주차";
   }
 
-  const visible = visibleUrlsIn(ui.weekList);
-  const allVisible = visible.length > 0 && visible.every((url) => view.selected.has(url));
-  const scope = view.filter === "all" ? "모두" : `${KINDS[view.filter]} 모두`;
-  ui.selectVisible.textContent = allVisible ? `${scope} 해제` : `${scope} 선택`;
+  const bulk = bulkTarget();
+  const kind = view.filter === "all" ? "" : `${KINDS[view.filter]} `;
+  ui.selectVisible.textContent = bulk.allOn
+    ? "선택 해제"
+    : bulk.freshOnly
+      ? `안 받은 ${kind}${bulk.urls.length}개 선택`
+      : `${kind}모두 선택`;
 
   const chosen = view.items.filter((item) => view.selected.has(item.url));
   const running = view.state?.runState?.status === "running";
@@ -347,7 +366,8 @@ function lockList(locked) {
 
 // ---------------- run ----------------
 
-function paintRunMarks(runState) {
+function paintRunMarks(runState, savedIndex = {}) {
+  view.savedIndex = savedIndex;
   const results = new Map();
   for (const result of runState?.results || []) {
     if (result.activity?.url) results.set(result.activity.url, result);
@@ -357,14 +377,23 @@ function paintRunMarks(runState) {
   for (const row of ui.weekList.querySelectorAll(".row")) {
     const result = results.get(row.dataset.url);
     const active = !result && current && row.dataset.title === current;
-    const kind = result ? (result.ok === false ? "failed" : "done") : active ? "running" : "";
+    const saved = isSaved(row.dataset.url);
+    const kind = result ? (result.ok === false ? "failed" : "done") : active ? "running" : saved ? "saved" : "";
+    row.classList.toggle("is-saved", saved && !result && !active);
     const mark = row.querySelector(".row-state");
     if (mark.dataset.kind !== kind) {
       mark.dataset.kind = kind;
       mark.className = `row-state${kind ? ` ${kind}` : ""}`;
-      mark.innerHTML = kind === "done" ? CHECK_SVG : kind === "failed" ? ALERT_SVG : "";
+      mark.innerHTML = kind === "done" || kind === "saved" ? CHECK_SVG : kind === "failed" ? ALERT_SVG : "";
     }
-    mark.title = kind === "done" ? "받았어요" : kind === "failed" ? `받지 못했어요: ${result.error || "알 수 없는 오류"}` : "";
+    mark.title =
+      kind === "done"
+        ? result.skipped ? "이미 받아 둔 파일이 있어요" : "받았어요"
+        : kind === "failed"
+          ? `받지 못했어요: ${result.error || "알 수 없는 오류"}`
+          : kind === "saved"
+            ? `받아 둠 · ${formatDay(savedIndex[normalizeUrl(row.dataset.url)]?.at)}`
+            : "";
     row.classList.toggle("is-running", Boolean(active));
   }
 }
@@ -424,6 +453,7 @@ function renderResult(runState) {
   ui.runPanel.dataset.key = key;
 
   const failures = (runState.results || []).filter((item) => item.ok === false);
+  const skipped = (runState.results || []).filter((item) => item.skipped).length;
   const done = runState.done || 0;
   const total = runState.total || 0;
   const took = formatDuration(runState.startedAt, runState.finishedAt);
@@ -431,6 +461,13 @@ function renderResult(runState) {
   let mark = { cls: "", svg: CHECK_SVG };
   let title = `${done}개 모두 받았어요`;
   let sub = took;
+  if (skipped && skipped === done) {
+    title = "이미 다 받아 두었어요";
+    sub = `${skipped}개 모두 폴더에 있어요`;
+  } else if (skipped) {
+    title = `${done - skipped}개 받았어요`;
+    sub = `${skipped}개는 이미 있어서 건너뛰었어요${took ? ` · ${took}` : ""}`;
+  }
   let message = "";
   if (runState.status === "cancelled") {
     mark = { cls: "neutral", svg: STOP_SVG };
@@ -483,7 +520,10 @@ function renderResult(runState) {
       }));
     }
   }
-  actions.push(button(`btn ${actions.length ? "soft" : "primary"}`, "확인", () => dismissRun(runState)));
+  const folder = commonFolder((runState.results || []).filter((item) => item.ok !== false).map((item) => item.activity?.targetFolder));
+  if (folder) actions.push(button("btn soft", "폴더 열기", () => openFolder(folder)));
+  const hasPrimary = actions.some((node) => node.classList.contains("primary"));
+  actions.push(button(`btn ${hasPrimary ? "soft" : "primary"}`, "확인", () => dismissRun(runState)));
   children.push(el("div", { className: "run-actions" }, actions));
   ui.runPanel.replaceChildren(...children);
 }
@@ -563,6 +603,21 @@ async function cancelRun(control) {
   }
 }
 
+async function openFolder(folder) {
+  try {
+    await sendMessage({ type: "OPEN_SAVED_FOLDER", payload: { folder } });
+  } catch (error) {
+    showToast(friendlyError(error), "error");
+  }
+}
+
+function renderDockPath(courseRoot) {
+  ui.dockHint.hidden = !courseRoot;
+  const parts = String(courseRoot || "").split("/").filter(Boolean);
+  ui.dockPath.textContent = parts.join(" › ");
+  ui.dockPath.title = `다운로드/${parts.join("/")}/주차 폴더`;
+}
+
 async function runPageExport(type, done) {
   try {
     await sendMessage({ type });
@@ -605,6 +660,12 @@ function friendlyError(error) {
   if (/Receiving end does not exist|Could not establish connection/i.test(message)) {
     return "페이지와 연결하지 못했어요. 이루리 페이지를 새로고침한 뒤 다시 시도해 주세요.";
   }
+  if (/native messaging host not found|Access to the specified native messaging host is forbidden/i.test(message)) {
+    return "다운로드 도우미가 설치되어 있지 않아요. 설치 안내를 따라 도우미를 설치해 주세요.";
+  }
+  if (/unsupported message type/i.test(message)) {
+    return "다운로드 도우미가 예전 버전이에요. 최신 도우미로 다시 설치해 주세요.";
+  }
   if (/Cannot access|chrome:\/\//i.test(message)) {
     return "이 페이지에서는 쓸 수 없어요. 이루리 강의실을 열어 주세요.";
   }
@@ -612,6 +673,31 @@ function friendlyError(error) {
 }
 
 // ---------------- helpers ----------------
+
+function normalizeUrl(url) {
+  return String(url || "").replace(/&amp;/g, "&");
+}
+
+function isSaved(url) {
+  return Boolean(view.savedIndex?.[normalizeUrl(url)]);
+}
+
+// The deepest folder all these paths share ("이루리/2026-2학기/운영체제/03주차").
+function commonFolder(folders) {
+  const lists = folders.filter(Boolean).map((folder) => folder.split("/"));
+  if (!lists.length) return "";
+  const shared = [];
+  for (let i = 0; i < lists[0].length; i += 1) {
+    if (!lists.every((parts) => parts[i] === lists[0][i])) break;
+    shared.push(lists[0][i]);
+  }
+  return shared.join("/");
+}
+
+function formatDay(time) {
+  const date = new Date(time || "");
+  return Number.isNaN(date.getTime()) ? "" : `${date.getMonth() + 1}월 ${date.getDate()}일`;
+}
 
 function hasCourseList(diagnostic) {
   return Boolean(diagnostic?.courseMap?.weeks?.some((week) => (week.activities || []).some(isSelectable)));

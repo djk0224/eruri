@@ -5,7 +5,7 @@ import { normalizeDownloadUrl, formatWeekFolder, sanitizePathPart } from "./lib/
 import { buildQuizReviewMarkdown } from "./lib/text.js";
 import { saveTextToDownloads } from "./native.js";
 import {
-  resolveCourseFolderName,
+  resolveCourseRoot,
   updateActivityProgress,
   sleep,
   assertNotCancelled,
@@ -28,9 +28,10 @@ export async function exportQuizReview() {
   return saveTextToDownloads(filename, markdown);
 }
 
-export async function buildQuizReviewExportPath(quizReview, diagnostic, activityWeek = null, preferredCourseName = null) {
-  const courseName = await resolveCourseFolderName({
-    preferredCourseName,
+export async function buildQuizReviewExportPath(quizReview, diagnostic, activityWeek = null, activity = null) {
+  const courseRoot = await resolveCourseRoot({
+    preferredRoot: activity?.courseRoot,
+    preferredCourseName: activity?.courseName,
     diagnostic,
     breadcrumbCourseName: quizReview.courseName
   });
@@ -39,9 +40,9 @@ export async function buildQuizReviewExportPath(quizReview, diagnostic, activity
     (activityWeek ? `${String(activityWeek).padStart(2, "0")}주차` : "") ||
     "미분류";
   const quizName = sanitizePathPart(quizReview.title || "quiz");
-  const attemptSuffix = quizReview.attemptId ? `-attempt${quizReview.attemptId}` : "";
+  const attemptSuffix = quizReview.attemptId ? ` ${quizReview.attemptId}` : "";
 
-  return `${courseName}/${weekFolder}/시험/${quizName}${attemptSuffix}.md`;
+  return `${courseRoot}/${weekFolder}/${quizName} (답안${attemptSuffix}).md`;
 }
 
 export async function downloadQuiz(activity) {
@@ -83,7 +84,7 @@ export async function downloadQuiz(activity) {
     await updateActivityProgress(activity, { label: "시험 답안 저장 중", percent: 80, indeterminate: false });
     const diagnostic = await loadTabDiagnostic(tab.id);
     const markdown = buildQuizReviewMarkdown(quizReview, diagnostic);
-    const filename = await buildQuizReviewExportPath(quizReview, diagnostic, activity.week, activity.courseName);
+    const filename = await buildQuizReviewExportPath(quizReview, diagnostic, activity.week, activity);
     const saved = await saveTextToDownloads(filename, markdown);
 
     return {

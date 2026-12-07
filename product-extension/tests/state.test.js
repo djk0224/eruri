@@ -8,6 +8,7 @@ import {
   readCapturedStreamUrls,
   recoverInterruptedRun,
   resetActiveRun,
+  resolveCourseRoot,
   saveDiagnostic,
   trackRunTab,
   updateActivityProgress,
@@ -112,11 +113,13 @@ test("saveDiagnostic keeps the course list when a run tab reports its page", asy
   const courseHome = {
     url: "https://eruri.kangwon.ac.kr/course/view.php?id=1",
     title: "강좌: 운영체제 | 강원대학교LXP",
-    courseMap: { weeks: [{ week: 1 }], activities: [{ url: "https://x/vod" }] }
+    courseMap: { weeks: [{ week: 1 }], activities: [{ url: "https://x/vod" }], termStart: "2026-09-01" }
   };
   await saveDiagnostic(courseHome, { id: 10, url: courseHome.url, title: courseHome.title });
   assert.equal(store.lastDiagnostic.url, courseHome.url);
   assert.equal(store.courseHomeContext.courseName, "운영체제");
+  assert.equal(store.courseHomeContext.termStart, "2026-09-01");
+  assert.equal(await resolveCourseRoot({ diagnostic: { title: "퀴즈 검토" } }), "이루리/2026-2학기/운영체제");
 
   trackRunTab(55);
   const vodPage = { url: "https://eruri.kangwon.ac.kr/mod/vod/view.php?id=9", title: "1강" };

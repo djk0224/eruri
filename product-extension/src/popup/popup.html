@@ -53,7 +53,11 @@
             <button id="clearSelection" type="button" class="text-btn" hidden>선택 해제</button>
           </div>
           <button id="runSelectedDownloads" type="button" class="btn primary block" disabled>받기</button>
-          <p id="dockHint" class="dock-hint"></p>
+          <div id="dockHint" class="dock-hint">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+            <span id="dockPath"></span>
+            <button id="openFolder" type="button" class="link-btn">폴더 열기</button>
+          </div>
         </div>
         <div id="runPanel" class="run" hidden></div>
       </footer>

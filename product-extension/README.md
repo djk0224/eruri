@@ -7,7 +7,8 @@
 - 강의 홈 페이지에서 주차별 다운로드 리스트 생성
 - 영상·학습자료 개별 선택 다운로드
 - HLS(`.m3u8`) 강의를 한국어 soft subtitle이 포함된 `.mp4`로 변환
-- `.ko.vtt`, 스크립트 Markdown, 자막 Markdown, 메타데이터, 학습자료를 강의/주차 폴더에 저장
+- 영상(자막 트랙 포함), 자막 텍스트, 학습자료를 `이루리/학기/강좌/주차` 한 폴더에 저장
+- 이미 받은 항목은 표시되고, 다시 받을 때 건너뜀
 
 ## Chrome에 설치
 
@@ -59,7 +60,7 @@ Helper 설치 위치:     ~/Library/Application Support/EruriDownloader/     (ma
                       %LOCALAPPDATA%\EruriDownloader\                    (Windows)
 Native manifest:      macOS  → ~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.eruri.downloader.json
                       Windows → 레지스트리 + %LOCALAPPDATA%\EruriDownloader\com.eruri.downloader.json
-다운로드 저장 위치:   ~/Downloads/<강의명>/<주차>/동영상|학습자료
+다운로드 저장 위치:   ~/Downloads/이루리/<학기>/<강좌>/<주차>
 ```
 
 설치 후 검증:
@@ -180,14 +181,23 @@ Test-Path .\dist\helper\windows-x64\eruri-downloader-helper.exe
 
 ## 다운로드 저장 위치
 
-```text
-~/Downloads/<강의명>/<주차>/동영상
-~/Downloads/<강의명>/<주차>/학습자료
-```
-
-Windows:
+한 강좌의 파일은 모두 `다운로드/이루리/<학기>/<강좌>/<주차>/` 한 폴더에 모입니다.
 
 ```text
-C:\Users\<사용자>\Downloads\<강의명>\<주차>\동영상
-C:\Users\<사용자>\Downloads\<강의명>\<주차>\학습자료
+~/Downloads/이루리/
+  2026-2학기/
+    운영체제/
+      03주차/
+        프로세스.mp4             ← 한국어 자막 트랙 포함
+        프로세스 (자막).md        ← 자막(없으면 페이지 스크립트) 텍스트
+        3주차 강의자료.pdf
+        퀴즈 1 (답안).md
+        과제 2 (과제 설명).md
+      미분류/                    ← 주차를 알 수 없는 항목
 ```
+
+- 학기는 강좌 홈의 주차 날짜에서 계산합니다 (1·2학기, 여름·겨울학기).
+- 이미 받은 영상은 `.mp4`가 폴더에 있으면 건너뜁니다. 목록에는 받은 항목에 회색 체크가 붙고, 「안 받은 N개 선택」으로 새 항목만 고를 수 있습니다.
+- 팝업 아래 「폴더 열기」나 받기 결과의 「폴더 열기」로 저장 폴더를 바로 엽니다.
+
+Windows: `C:\Users\<사용자>\Downloads\이루리\<학기>\<강좌>\<주차>`

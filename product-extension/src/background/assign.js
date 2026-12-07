@@ -17,7 +17,7 @@ import {
 } from "./downloads.js";
 import { saveTextToDownloads } from "./native.js";
 import {
-  resolveCourseFolderName,
+  resolveCourseRoot,
   updateActivityProgress,
   assertNotCancelled,
   trackRunTab,
@@ -36,15 +36,15 @@ export async function exportAssign() {
   return saveAssignArtifacts(assignPage, lastDiagnostic);
 }
 
-export async function saveAssignArtifacts(assignPage, diagnostic, activityWeek = null, preferredCourseName = null) {
+export async function saveAssignArtifacts(assignPage, diagnostic, activityWeek = null, activity = null) {
   disarmMaterialDownloadInterceptState();
-  const basePath = await buildAssignExportBasePath(assignPage, diagnostic, activityWeek, preferredCourseName);
+  const basePath = await buildAssignExportBasePath(assignPage, diagnostic, activityWeek, activity);
   const results = [];
 
   if (assignPage.description) {
     const markdown = buildAssignDescriptionMarkdown(assignPage, diagnostic);
     const assignName = sanitizePathPart(assignPage.title || "과제");
-    const descriptionPath = `${basePath}/${assignName}_설명.md`;
+    const descriptionPath = `${basePath}/${assignName} (과제 설명).md`;
     await saveTextToDownloads(descriptionPath, markdown);
     results.push({ kind: "description", filename: descriptionPath });
   }
@@ -69,20 +69,22 @@ export async function saveAssignArtifacts(assignPage, diagnostic, activityWeek =
   return { basePath, results };
 }
 
-export async function buildAssignExportBasePath(assignPage, diagnostic, activityWeek = null, preferredCourseName = null) {
-  const courseName = await resolveCourseFolderName({
-    preferredCourseName,
+export async function buildAssignExportBasePath(assignPage, diagnostic, activityWeek = null, activity = null) {
+  const courseRoot = await resolveCourseRoot({
+    preferredRoot: activity?.courseRoot,
+    preferredCourseName: activity?.courseName,
     diagnostic,
     breadcrumbCourseName: assignPage.courseName
   });
   const weekFolder = resolveAssignWeekFolder(assignPage, activityWeek);
 
-  return `${courseName}/${weekFolder}/과제`;
+  return `${courseRoot}/${weekFolder}`;
 }
 
 export async function buildAssignSubmissionDownloadPath(activity, downloadUrl) {
   const { lastDiagnostic = null } = await chrome.storage.local.get("lastDiagnostic");
-  const courseName = await resolveCourseFolderName({
+  const courseRoot = await resolveCourseRoot({
+    preferredRoot: activity.courseRoot,
     preferredCourseName: activity.courseName,
     diagnostic: lastDiagnostic
   });
@@ -93,7 +95,7 @@ export async function buildAssignSubmissionDownloadPath(activity, downloadUrl) {
       "submission"
   );
 
-  return `${courseName}/${weekFolder}/과제/${leaf}`;
+  return `${courseRoot}/${weekFolder}/${leaf}`;
 }
 
 export async function downloadAssignSubmissionFile(activity, downloadUrl) {
@@ -137,7 +139,7 @@ export async function downloadAssign(activity) {
     }
 
     await updateActivityProgress(activity, { label: "과제 저장 중", percent: 80, indeterminate: false });
-    const saved = await saveAssignArtifacts(assignPage, diagnostic, activity.week, activity.courseName);
+    const saved = await saveAssignArtifacts(assignPage, diagnostic, activity.week, activity);
 
     return {
       activity,

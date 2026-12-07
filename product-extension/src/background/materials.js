@@ -30,7 +30,7 @@ import {
 import { downloadQuiz } from "./quiz.js";
 import {
   activeRun,
-  resolveCourseFolderName,
+  resolveCourseRoot,
   updateActivityProgress,
   sleep,
   assertNotCancelled,
@@ -46,13 +46,14 @@ import {
 } from "./tabs.js";
 
 export async function buildMaterialFolderPath(activity) {
+  if (activity.targetFolder) return activity.targetFolder;
   const { lastDiagnostic = null } = await chrome.storage.local.get("lastDiagnostic");
-  const courseName = await resolveCourseFolderName({
+  const courseRoot = await resolveCourseRoot({
+    preferredRoot: activity.courseRoot,
     preferredCourseName: activity.courseName,
     diagnostic: lastDiagnostic
   });
-  const weekFolder = resolveActivityWeekFolder(activity);
-  return `${courseName}/${weekFolder}/학습자료`;
+  return `${courseRoot}/${resolveActivityWeekFolder(activity)}`;
 }
 
 export async function buildMaterialDownloadPath(activity, options = {}) {

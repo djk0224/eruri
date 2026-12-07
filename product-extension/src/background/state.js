@@ -1,7 +1,7 @@
 // Run state, cancellation, progress, and serialized chrome.storage access.
 
 import { isCourseHomeDiagnostic, pickKoreanSubtitleUrl, isEruriRelated } from "./lib/classify.js";
-import { inferCourseNameFromLinks, extractCourseName, sanitizePathPart } from "./lib/paths.js";
+import { inferCourseNameFromLinks, extractCourseName, sanitizePathPart, buildCourseRoot, resolveTermLabel, courseRootForDiagnostic } from "./lib/paths.js";
 import {
   materialDownloadListenerBridge,
   disarmMaterialDownloadSession,
@@ -81,12 +81,14 @@ export async function recoverInterruptedRun() {
 }
 
 export async function getState() {
-  const { capturedRequests = [], lastDiagnostic = null, runState = null } = await chrome.storage.local.get([
+  const { capturedRequests = [], lastDiagnostic = null, runState = null, savedIndex = {} } = await chrome.storage.local.get([
     "capturedRequests",
     "lastDiagnostic",
-    "runState"
+    "runState",
+    "savedIndex"
   ]);
-  return { capturedRequests, lastDiagnostic, runState };
+  const courseRoot = lastDiagnostic?.courseMap ? courseRootForDiagnostic(lastDiagnostic) : "";
+  return { capturedRequests, lastDiagnostic, runState, savedIndex, courseRoot };
 }
 
 export async function saveDiagnostic(payload, tab) {
@@ -113,6 +115,7 @@ export async function saveDiagnostic(payload, tab) {
   if (isCourseHomeDiagnostic(diagnostic)) {
     storageUpdate.courseHomeContext = {
       courseName: extractCourseName(diagnostic.title),
+      termStart: diagnostic.courseMap?.termStart || "",
       url: diagnostic.url || tab?.url || "",
       capturedAt: diagnostic.capturedAt || diagnostic.savedAt
     };
@@ -133,14 +136,31 @@ export async function resolveCourseFolderName({
   breadcrumbCourseName = null
 } = {}) {
   const courseHomeName = await getCourseHomeName();
-  return sanitizePathPart(
-    extractCourseName(preferredCourseName) ||
-      extractCourseName(courseHomeName) ||
-      extractCourseName(diagnostic?.title) ||
-      extractCourseName(breadcrumbCourseName) ||
-      inferCourseNameFromLinks(diagnostic?.links) ||
-      "강의"
+  // extractCourseName("") falls back to "강의", so only feed it real values:
+  // otherwise the first empty candidate wins and every course is "강의".
+  const candidate = [preferredCourseName, courseHomeName, diagnostic?.title, breadcrumbCourseName].find(
+    (value) => String(value || "").trim()
   );
+  return sanitizePathPart(
+    (candidate && extractCourseName(candidate)) || inferCourseNameFromLinks(diagnostic?.links) || "강의"
+  );
+}
+
+// The term comes from the course home's week dates (first week's start), or failing
+// that from when the course home was read.
+export async function resolveCourseTermLabel(diagnostic = null) {
+  const { courseHomeContext = null } = await chrome.storage.local.get("courseHomeContext");
+  return resolveTermLabel({
+    termStart: diagnostic?.courseMap?.termStart || courseHomeContext?.termStart || "",
+    fallbackDate: courseHomeContext?.capturedAt || diagnostic?.savedAt || null
+  });
+}
+
+// "이루리/<term>/<course>": the folder every file of one course is saved under.
+export async function resolveCourseRoot({ preferredRoot = null, ...options } = {}) {
+  if (preferredRoot) return preferredRoot;
+  const courseName = await resolveCourseFolderName(options);
+  return buildCourseRoot(courseName, await resolveCourseTermLabel(options.diagnostic));
 }
 
 export async function updateActivityProgress(activity, { label, percent, indeterminate = false, stage = "", seconds = 0, speed = "" }) {
