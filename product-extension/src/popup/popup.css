@@ -110,6 +110,15 @@ button {
   height: 600px;
 }
 
+/* Opened as its own window: fills it, whatever size it is dragged to. */
+body.is-window {
+  width: auto;
+}
+
+body.is-window .app {
+  height: 100vh;
+}
+
 /* ---------- header ---------- */
 
 .top {

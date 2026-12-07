@@ -6,6 +6,13 @@ const ERURI_HOME = "https://eruri.kangwon.ac.kr/";
 const SELECTION_KEY = "popupSelection";
 const DISMISSED_RUN_KEY = "popupDismissedRun";
 const PICKED_COURSE_KEY = "popupPickedCourse";
+const WINDOW_BOUNDS_KEY = "popupWindowBounds";
+
+// The popup can't be taller than 600px, so it can also open as a window of its
+// own (?tab=<id>), which can be resized and follows that Eruri tab.
+const WINDOW_PARAMS = new URLSearchParams(location.search);
+const IN_WINDOW = WINDOW_PARAMS.has("tab");
+const WINDOW_TAB = Number(WINDOW_PARAMS.get("tab")) || null;
 
 const KINDS = {
   vod: "영상",
@@ -22,6 +29,7 @@ const ui = {
   courseTitle: $("#courseTitle"),
   listMeta: $("#listMeta"),
   rescan: $("#rescan"),
+  popOut: $("#popOut"),
   backToCourses: $("#backToCourses"),
   pageActions: $("#pageActions"),
   exportQuizReview: $("#exportQuizReview"),
@@ -65,6 +73,7 @@ const view = {
 
 ui.rescan.addEventListener("click", () => (pickedHere() ? openCourse(view.picked, { refresh: true }) : scanCurrentPage()));
 ui.backToCourses.addEventListener("click", () => pickCourse(null));
+ui.popOut.addEventListener("click", popOut);
 ui.emptyAction.addEventListener("click", onEmptyAction);
 ui.exportQuizReview.addEventListener("click", () => runPageExport("EXPORT_QUIZ_REVIEW", "퀴즈 답안을 저장했어요"));
 ui.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "과제를 저장했어요"));
@@ -77,11 +86,14 @@ ui.toast.querySelector(".toast-close").addEventListener("click", hideToast);
 init().catch((error) => showToast(friendlyError(error), "error"));
 
 async function init() {
-  const [tabs, stored] = await Promise.all([
-    chrome.tabs.query({ active: true, currentWindow: true }),
+  document.body.classList.toggle("is-window", IN_WINDOW);
+  ui.popOut.hidden = IN_WINDOW;
+  if (IN_WINDOW) rememberWindowBounds();
+  const [tab, stored] = await Promise.all([
+    targetTab(),
     chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY, PICKED_COURSE_KEY])
   ]);
-  view.activeTab = tabs[0] || null;
+  view.activeTab = tab;
   view.dismissedRun = stored[DISMISSED_RUN_KEY] || "";
   view.picked = stored[PICKED_COURSE_KEY] || null;
 
@@ -93,9 +105,68 @@ async function init() {
   render(state);
   maybeAutoScan(state);
 
-  setInterval(() => {
-    sendMessage({ type: "GET_STATE" }).then(render).catch(() => null);
+  setInterval(async () => {
+    try {
+      // A window stays open while its tab moves on to other pages.
+      const moved = IN_WINDOW ? await followTab() : false;
+      const next = await sendMessage({ type: "GET_STATE" });
+      render(next);
+      if (moved) maybeAutoScan(next);
+    } catch {
+      /* next tick */
+    }
   }, 1000);
+}
+
+// The Eruri tab this popup works on: the active one, or the window's own tab.
+async function targetTab() {
+  if (IN_WINDOW) return WINDOW_TAB ? chrome.tabs.get(WINDOW_TAB).catch(() => null) : null;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab || null;
+}
+
+async function followTab() {
+  const tab = await targetTab();
+  const moved = tab?.url !== view.activeTab?.url && tab?.status === "complete";
+  if (moved || !tab) view.activeTab = tab;
+  return moved;
+}
+
+async function popOut() {
+  const { [WINDOW_BOUNDS_KEY]: bounds = {} } = await chrome.storage.local.get(WINDOW_BOUNDS_KEY);
+  const size = (value, fallback, min) => (Number.isInteger(value) && value >= min ? value : fallback);
+  const options = {
+    url: chrome.runtime.getURL(`src/popup/popup.html?tab=${view.activeTab?.id ?? ""}`),
+    type: "popup",
+    width: size(bounds.width, 440, 360),
+    height: size(bounds.height, 820, 400)
+  };
+  if (Number.isInteger(bounds.left) && Number.isInteger(bounds.top)) Object.assign(options, { left: bounds.left, top: bounds.top });
+  try {
+    await chrome.windows.create(options);
+  } catch {
+    // The saved place may be off screen now (another monitor): open it anywhere.
+    delete options.left;
+    delete options.top;
+    await chrome.windows.create(options);
+  }
+  window.close();
+}
+
+function rememberWindowBounds() {
+  let timer = null;
+  const save = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      chrome.storage.local
+        .set({ [WINDOW_BOUNDS_KEY]: { width: window.outerWidth, height: window.outerHeight, left: window.screenX, top: window.screenY } })
+        .catch(() => null);
+    }, 400);
+  };
+  window.addEventListener("resize", save);
+  // Moving a window fires no event; save its place when it is left.
+  window.addEventListener("blur", save);
+  window.addEventListener("pagehide", save);
 }
 
 // Opening the popup on a course home whose list we don't have builds it right away;
@@ -640,6 +711,10 @@ function isFresh(diagnostic) {
 
 async function onEmptyAction() {
   if (!isEruri(view.activeTab?.url)) {
+    if (IN_WINDOW && view.activeTab?.id) {
+      await chrome.tabs.update(view.activeTab.id, { url: ERURI_HOME, active: true });
+      return;
+    }
     await chrome.tabs.create({ url: ERURI_HOME });
     window.close();
     return;
@@ -652,8 +727,8 @@ async function scanCurrentPage({ quiet = false } = {}) {
   view.scanning = true;
   if (view.state) render(view.state);
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) throw new Error("지금 탭을 찾지 못했어요.");
+    const tab = await targetTab();
+    if (!tab?.id) throw new Error(IN_WINDOW ? "이 창이 따라가던 탭이 닫혔어요. 창을 닫고 이루리에서 다시 열어 주세요." : "지금 탭을 찾지 못했어요.");
     view.activeTab = tab;
     await sendMessage({ type: "RUN_PAGE_DIAGNOSTIC", payload: { tabId: tab.id } });
     view.scanning = false;
