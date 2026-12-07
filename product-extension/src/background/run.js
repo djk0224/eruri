@@ -15,6 +15,7 @@ import {
 } from "./state.js";
 import { collectVod } from "./vod.js";
 import { readSavedIndex, isAlreadySaved, recordSaved } from "./saved.js";
+import { isCourseHomeDiagnostic } from "./lib/classify.js";
 
 export async function startSelectedDownloads(payload) {
   const { runState = null } = await chrome.storage.local.get("runState");
@@ -181,8 +182,8 @@ export async function runSelectedDownloads(payload) {
 
 export async function buildSelectedPlan(payload) {
   const { lastDiagnostic = null } = await chrome.storage.local.get("lastDiagnostic");
-  const courseMap = lastDiagnostic?.courseMap;
-  if (!courseMap) throw new Error("No course map found. Run page diagnostic on a course home page first.");
+  const courseMap = lastDiagnostic && isCourseHomeDiagnostic(lastDiagnostic) ? lastDiagnostic.courseMap : null;
+  if (!courseMap) throw new Error("강좌 목록이 없어요. 강좌 홈에서 목록을 먼저 만들어 주세요.");
 
   const selectionWeekByUrl = new Map();
   for (const entry of payload?.selections || []) {

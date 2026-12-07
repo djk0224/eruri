@@ -27,7 +27,7 @@ export async function exportJson() {
 }
 
 export async function exportTranscripts() {
-  const { lastDiagnostic } = await chrome.storage.local.get("lastDiagnostic");
+  const { pageDiagnostic: lastDiagnostic } = await chrome.storage.local.get("pageDiagnostic");
   const transcripts = lastDiagnostic?.transcripts || [];
 
   if (!transcripts.length) {

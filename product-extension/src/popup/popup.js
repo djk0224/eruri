@@ -32,6 +32,7 @@ const ui = {
   emptyTitle: $("#emptyTitle"),
   emptyText: $("#emptyText"),
   emptyAction: $("#emptyAction"),
+  courseList: $("#courseList"),
   dock: $("#dock"),
   selectionBar: $("#selectionBar"),
   selectedSummary: $("#selectedSummary"),
@@ -54,6 +55,7 @@ const view = {
   dismissedRun: "",
   savedIndex: {},
   scanning: false,
+  opening: "",
   starting: false,
   toastTimer: null
 };
@@ -91,11 +93,17 @@ async function init() {
   }, 1000);
 }
 
-// Opening the popup on a course home whose list we don't have builds it right away.
+// Opening the popup on a course home whose list we don't have builds it right away;
+// on the main page it reads the enrolled courses to offer them.
 function maybeAutoScan(state) {
-  const tabCourse = courseIdOf(view.activeTab?.url);
-  if (!tabCourse || state.runState?.status === "running") return;
-  if (courseIdOf(state.lastDiagnostic?.url) !== tabCourse || !hasCourseList(state.lastDiagnostic)) {
+  if (state.runState?.status === "running") return;
+  const url = view.activeTab?.url;
+  const tabCourse = courseIdOf(url);
+  if (tabCourse) {
+    if (courseIdOf(state.lastDiagnostic?.url) !== tabCourse || !hasCourseList(state.lastDiagnostic)) {
+      scanCurrentPage({ quiet: true });
+    }
+  } else if (isEruriMain(url) && state.pageDiagnostic?.url !== url) {
     scanCurrentPage({ quiet: true });
   }
 }
@@ -107,7 +115,9 @@ function render(state) {
   const diagnostic = state.lastDiagnostic;
   const runState = state.runState || null;
   const running = runState?.status === "running";
-  const hasList = hasCourseList(diagnostic);
+  // On the main page the popup is a course picker, even with a list saved.
+  const picking = isEruriMain(view.activeTab?.url);
+  const hasList = !picking && hasCourseList(diagnostic);
   const showRun = Boolean(runState) && runState.startedAt !== view.dismissedRun;
 
   ui.listView.hidden = !hasList;
@@ -123,8 +133,8 @@ function render(state) {
   }
 
   renderHeader(diagnostic, hasList);
-  renderPageActions(diagnostic);
-  renderEmpty(hasList, diagnostic);
+  renderPageActions(currentPageDiagnostic(state));
+  renderEmpty(hasList, diagnostic, picking ? coursesOf(state) : null);
 
   ui.dock.hidden = !hasList && !showRun;
   ui.selectionBar.hidden = showRun;
@@ -165,9 +175,24 @@ function renderPageActions(diagnostic) {
   ui.pageActions.hidden = !hasQuiz && !hasAssign;
 }
 
-function renderEmpty(hasList, diagnostic) {
+function renderEmpty(hasList, diagnostic, courses) {
   ui.emptyState.hidden = hasList;
   if (hasList) return;
+
+  const picking = Array.isArray(courses);
+  ui.emptyState.classList.toggle("is-picking", picking);
+  ui.courseList.hidden = !picking || !courses.length;
+  ui.emptyAction.hidden = picking && courses.length > 0;
+  if (picking) {
+    renderCourses(courses, diagnostic);
+    ui.emptyTitle.textContent = view.opening
+      ? `${view.opening} 여는 중…`
+      : courses.length ? "어느 강좌를 받을까요?" : view.scanning ? "강좌를 찾고 있어요" : "강좌를 찾지 못했어요";
+    ui.emptyText.textContent = courses.length ? "강좌를 누르면 주차별 목록을 만들어 드려요." : "";
+    ui.emptyAction.textContent = view.scanning ? "찾는 중…" : "다시 찾기";
+    ui.emptyAction.disabled = view.scanning;
+    return;
+  }
 
   const url = view.activeTab?.url;
   const onEruri = isEruri(url);
@@ -536,6 +561,48 @@ function dismissRun(runState) {
 
 // ---------------- actions ----------------
 
+function renderCourses(courses, diagnostic) {
+  const key = `${courses.map((course) => course.id).join(",")}|${courseIdOf(diagnostic?.url)}|${view.opening}`;
+  if (ui.courseList.dataset.key === key) return;
+  ui.courseList.dataset.key = key;
+  const listed = courseIdOf(diagnostic?.url);
+  ui.courseList.replaceChildren(
+    ...courses.map((course) => {
+      const row = el("button", { type: "button", className: "course" }, [
+        el("span", { className: "course-name", textContent: course.title }),
+        course.id === listed ? el("span", { className: "course-tag", textContent: "최근 목록" }) : "",
+        el("span", { className: "course-chevron", ariaHidden: "true" })
+      ]);
+      row.disabled = Boolean(view.opening);
+      row.addEventListener("click", () => openCourse(course));
+      return el("li", {}, [row]);
+    })
+  );
+}
+
+// Opens the course home in this tab, then builds its list once it has loaded.
+async function openCourse(course) {
+  const tabId = view.activeTab?.id;
+  if (typeof tabId !== "number" || view.opening) return;
+  view.opening = course.title;
+  if (view.state) render(view.state);
+  try {
+    await chrome.tabs.update(tabId, { url: course.url });
+    const started = Date.now();
+    let tab = null;
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      tab = await chrome.tabs.get(tabId);
+    } while ((tab.status !== "complete" || courseIdOf(tab.url) !== course.id) && Date.now() - started < 20000);
+    view.activeTab = tab;
+  } catch (error) {
+    showToast(friendlyError(error), "error");
+  } finally {
+    view.opening = "";
+  }
+  await scanCurrentPage({ quiet: true });
+}
+
 async function onEmptyAction() {
   if (!isEruri(view.activeTab?.url)) {
     await chrome.tabs.create({ url: ERURI_HOME });
@@ -557,10 +624,11 @@ async function scanCurrentPage({ quiet = false } = {}) {
     view.scanning = false;
     const state = await sendMessage({ type: "GET_STATE" });
     render(state);
-    if (hasCourseList(state.lastDiagnostic)) {
+    const page = state.pageDiagnostic;
+    if (courseIdOf(tab.url) && hasCourseList(state.lastDiagnostic) && courseIdOf(state.lastDiagnostic.url) === courseIdOf(tab.url)) {
       if (!quiet) showToast(`목록을 새로 만들었어요 · ${view.items.length}개`, "success");
-    } else if (!state.lastDiagnostic?.quizReview && !state.lastDiagnostic?.assignPage) {
-      showToast("이 페이지에서는 주차 목록을 찾지 못했어요", "info");
+    } else if (!page?.quizReview?.questions?.length && !page?.assignPage && !(isEruriMain(tab.url) && page?.courses?.length)) {
+      showToast("주차 목록은 강좌 홈에서 만들 수 있어요", "info");
     }
   } catch (error) {
     showToast(friendlyError(error), "error");
@@ -699,7 +767,29 @@ function formatDay(time) {
   return Number.isNaN(date.getTime()) ? "" : `${date.getMonth() + 1}월 ${date.getDate()}일`;
 }
 
+// The Eruri main page (dashboard), where the popup offers the enrolled courses.
+function isEruriMain(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname === "eruri.kangwon.ac.kr" && ["/", "/index.php", "/my/", "/my/index.php"].includes(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+// The last scanned page, if it is the page in front (quiz review, assignment...).
+function currentPageDiagnostic(state) {
+  const page = state.pageDiagnostic;
+  return page && page.url === view.activeTab?.url ? page : null;
+}
+
+function coursesOf(state) {
+  const page = state.pageDiagnostic;
+  return page && isEruriMain(page.url) ? page.courses || [] : [];
+}
+
 function hasCourseList(diagnostic) {
+  if (!courseIdOf(diagnostic?.url)) return false;
   return Boolean(diagnostic?.courseMap?.weeks?.some((week) => (week.activities || []).some(isSelectable)));
 }
 

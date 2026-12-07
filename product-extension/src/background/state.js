@@ -81,14 +81,19 @@ export async function recoverInterruptedRun() {
 }
 
 export async function getState() {
-  const { capturedRequests = [], lastDiagnostic = null, runState = null, savedIndex = {} } = await chrome.storage.local.get([
+  const stored = await chrome.storage.local.get([
     "capturedRequests",
     "lastDiagnostic",
+    "pageDiagnostic",
     "runState",
     "savedIndex"
   ]);
-  const courseRoot = lastDiagnostic?.courseMap ? courseRootForDiagnostic(lastDiagnostic) : "";
-  return { capturedRequests, lastDiagnostic, runState, savedIndex, courseRoot };
+  const { capturedRequests = [], pageDiagnostic = null, runState = null, savedIndex = {} } = stored;
+  // lastDiagnostic is the course list. Versions before 0.2.1 saved any scanned page
+  // there, so a list built from another page (e.g. the main dashboard) is dropped.
+  const lastDiagnostic = stored.lastDiagnostic && isCourseHomeDiagnostic(stored.lastDiagnostic) ? stored.lastDiagnostic : null;
+  const courseRoot = lastDiagnostic ? courseRootForDiagnostic(lastDiagnostic) : "";
+  return { capturedRequests, lastDiagnostic, pageDiagnostic, runState, savedIndex, courseRoot };
 }
 
 export async function saveDiagnostic(payload, tab) {
@@ -111,8 +116,11 @@ export async function saveDiagnostic(payload, tab) {
     return diagnostic;
   }
 
-  const storageUpdate = { lastDiagnostic: diagnostic };
+  // pageDiagnostic is whatever page was scanned last (quiz review, assignment...);
+  // lastDiagnostic, the course list, changes only when a course home is scanned.
+  const storageUpdate = { pageDiagnostic: diagnostic };
   if (isCourseHomeDiagnostic(diagnostic)) {
+    storageUpdate.lastDiagnostic = diagnostic;
     storageUpdate.courseHomeContext = {
       courseName: extractCourseName(diagnostic.title),
       termStart: diagnostic.courseMap?.termStart || "",

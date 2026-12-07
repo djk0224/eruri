@@ -28,6 +28,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   await updateCapturedRequests(() => []);
   await chrome.storage.local.set({
     lastDiagnostic: null,
+    pageDiagnostic: null,
     watchedTabIds: [],
     runState: null
   });

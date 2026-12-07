@@ -26,7 +26,7 @@ import {
 import { loadTabDiagnostic, waitForTabComplete } from "./tabs.js";
 
 export async function exportAssign() {
-  const { lastDiagnostic = null } = await chrome.storage.local.get("lastDiagnostic");
+  const { pageDiagnostic: lastDiagnostic = null } = await chrome.storage.local.get("pageDiagnostic");
   const assignPage = lastDiagnostic?.assignPage;
 
   if (!assignPage) {

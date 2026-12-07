@@ -8,6 +8,7 @@ import {
   readCapturedStreamUrls,
   recoverInterruptedRun,
   resetActiveRun,
+  getState,
   resolveCourseRoot,
   saveDiagnostic,
   trackRunTab,
@@ -145,4 +146,42 @@ test("updateActivityProgress only writes while a run is active and clamps percen
   await updateActivityProgress({ title: "강의 1" }, { label: "영상", percent: 140.4 });
   assert.equal(store.runState.current, "강의 1");
   assert.equal(store.runState.progress.percent, 100);
+});
+
+test("scanning the main page keeps the course list and never becomes one", async () => {
+  const courseHome = {
+    url: "https://eruri.kangwon.ac.kr/course/view.php?id=23782",
+    title: "AI융합기초수학 (1) | 강원대학교LXP",
+    courseMap: { weeks: [{ week: 7 }], activities: [{ url: "https://x/vod" }] }
+  };
+  await saveDiagnostic(courseHome, { id: 1, url: courseHome.url, title: courseHome.title });
+
+  // The dashboard links activities of several courses in its to-do list.
+  const main = {
+    url: "https://eruri.kangwon.ac.kr/",
+    title: "메인 | 강원대학교LXP",
+    courseMap: { weeks: [{ week: 12 }], activities: [{ url: "https://x/a" }, { url: "https://y/b" }] },
+    courses: [{ id: "18381", url: "https://eruri.kangwon.ac.kr/course/view.php?id=18381", title: "AI문해력과비판적사고 (1)" }]
+  };
+  await saveDiagnostic(main, { id: 1, url: main.url, title: main.title });
+
+  assert.equal(store.lastDiagnostic.url, courseHome.url, "the course list is untouched");
+  assert.equal(store.pageDiagnostic.url, main.url, "the main page is the last scanned page");
+  const state = await getState();
+  assert.equal(state.lastDiagnostic.url, courseHome.url);
+  assert.equal(state.courseRoot.endsWith("/AI융합기초수학 (1)"), true);
+  assert.equal(state.pageDiagnostic.courses.length, 1);
+});
+
+test("a main-page list saved by an older version is not shown as a course", async () => {
+  installChromeMock({
+    lastDiagnostic: {
+      url: "https://eruri.kangwon.ac.kr/",
+      title: "메인 | 강원대학교LXP",
+      courseMap: { weeks: [{ week: 12 }], activities: [{ url: "https://x/a" }] }
+    }
+  });
+  const state = await getState();
+  assert.equal(state.lastDiagnostic, null);
+  assert.equal(state.courseRoot, "");
 });

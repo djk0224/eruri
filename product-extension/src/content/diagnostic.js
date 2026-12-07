@@ -38,7 +38,10 @@
     const media = collectMediaElements();
     const scripts = collectScriptCandidates();
     const transcripts = collectTranscriptCandidates();
-    const courseMap = collectCourseMap(links);
+    // Only a course home's own weeks make a course list. Other pages (the main
+    // dashboard's to-do list, for one) link activities of several courses at once.
+    const courseMap = isCourseHomePage() ? collectCourseMap(links) : null;
+    const courses = collectEnrolledCourses();
     const quizReview = collectQuizReview();
     const quizPageContext = collectQuizPageContext();
     const assignPage = collectAssignPage();
@@ -60,6 +63,7 @@
       scripts,
       transcripts,
       courseMap,
+      courses,
       quizReview,
       quizPageContext,
       assignPage,
@@ -70,6 +74,32 @@
         transcriptLike: findTranscriptLike([...links, ...scripts])
       }
     };
+  }
+
+  function isCourseHomePage() {
+    return location.pathname === "/course/view.php" && /[?&]id=\d+/.test(location.search);
+  }
+
+  // Courses this page links to (the main page lists the enrolled ones), so the
+  // popup can offer them when it is opened outside a course.
+  function collectEnrolledCourses() {
+    const byId = new Map();
+    for (const node of document.querySelectorAll('a[href*="/course/view.php"]')) {
+      const url = absoluteUrl(node.getAttribute("href"));
+      const id = url && new URL(url).pathname === "/course/view.php" ? new URL(url).searchParams.get("id") : "";
+      if (!id || id === "1") continue;
+      // The title attribute holds the bare course name; the visible text adds the
+      // professor's initial or the term and campus.
+      const named = (node.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+      const text = textOf(node).replace(/\s+/g, " ").trim();
+      const known = byId.get(id);
+      if (!known) byId.set(id, { id, url: `${location.origin}/course/view.php?id=${id}`, title: named || text, named: Boolean(named) });
+      else if (named && !known.named) Object.assign(known, { title: named, named: true });
+    }
+    return [...byId.values()]
+      .filter((course) => course.title && !/^\d{1,2}\s*주차/.test(course.title))
+      .map(({ id, url, title }) => ({ id, url, title }))
+      .slice(0, 30);
   }
 
   async function autoPlayMedia() {

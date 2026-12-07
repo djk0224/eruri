@@ -15,7 +15,7 @@ import {
 import { loadTabDiagnostic, waitForTabComplete, ensureDiagnosticContentScript } from "./tabs.js";
 
 export async function exportQuizReview() {
-  const { lastDiagnostic = null } = await chrome.storage.local.get("lastDiagnostic");
+  const { pageDiagnostic: lastDiagnostic = null } = await chrome.storage.local.get("pageDiagnostic");
   const quizReview = lastDiagnostic?.quizReview;
 
   if (!quizReview?.questions?.length) {
