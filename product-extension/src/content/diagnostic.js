@@ -651,8 +651,9 @@
     const breadcrumb = collectBreadcrumbContext();
     const description = extractAssignDescription();
     const submissions = collectAssignSubmissions();
+    const attachments = collectAssignAttachments();
 
-    if (!description && !submissions.length) return null;
+    if (!description && !submissions.length && !attachments.length) return null;
 
     return {
       kind: "assign",
@@ -662,6 +663,7 @@
       courseName: breadcrumb.courseName,
       weekLabel: breadcrumb.weekLabel,
       description,
+      attachments,
       submissions
     };
   }
@@ -689,7 +691,50 @@
       document.querySelector(".box.generalbox .no-overflow") ||
       document.querySelector("[data-region='activity-description']");
 
-    return textOf(introNode);
+    return readableText(introNode, ".assign-files, .file-list");
+  }
+
+  // The node's text with its paragraphs and line breaks kept (textOf flattens it
+  // to one line), leaving out the parts matched by skip.
+  function readableText(node, skip = "") {
+    if (!node) return "";
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll(["script", "style", skip].filter(Boolean).join(", ")).forEach((child) => child.remove());
+    clone.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+    clone.querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6, blockquote, pre").forEach((block) => block.append("\n"));
+    return clone.textContent
+      .split("\n")
+      .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  // Files the instructor attached to the assignment, and images placed in its
+  // description.
+  function collectAssignAttachments() {
+    const seen = new Set();
+    const found = [];
+    const add = (node, rawUrl) => {
+      const url = absoluteUrl(rawUrl);
+      if (!url) return;
+      const key = url.split("?")[0];
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ label: linkLabel(node) || "", url, filename: assignFileName(node, url) });
+    };
+    document
+      .querySelectorAll('a[href*="mod_assign/introattachment/"], a[href*="mod_assign/intro/"]')
+      .forEach((node) => add(node, node.getAttribute("href")));
+    document.querySelectorAll('img[src*="mod_assign/intro/"]').forEach((node) => add(node, node.getAttribute("src")));
+    return found;
+  }
+
+  // The link's title is the file's own name; the link text adds its size.
+  function assignFileName(node, url) {
+    const titled = (node.getAttribute?.("title") || "").trim();
+    if (/\.[A-Za-z0-9]{1,8}$/.test(titled)) return titled;
+    return extractSubmissionFilename(node.tagName === "IMG" ? "" : linkLabel(node), url);
   }
 
   function collectAssignSubmissions() {
@@ -705,7 +750,7 @@
         return {
           label,
           url,
-          filename: extractSubmissionFilename(label, url)
+          filename: assignFileName(node, url)
         };
       })
       .filter(Boolean);
