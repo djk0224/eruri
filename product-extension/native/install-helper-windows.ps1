@@ -1,10 +1,14 @@
 param(
-  [Parameter(Mandatory = $true)]
-  [string]$ExtensionId,
+  # Fixed by the "key" in manifest.json; pass a value only for a custom build.
+  [string]$ExtensionId = "lkgeajkjfaagnfgpebhbfecnjeohdela",
   [switch]$AllowMissingBundledFfmpeg
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($ExtensionId -notmatch '^[a-p]{32}$') {
+  throw "Invalid extension ID: $ExtensionId (expected 32 letters a-p)"
+}
 
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $HelperSource = Join-Path $RootDir "dist\helper\windows-x64\eruri-downloader-helper.exe"
@@ -88,9 +92,16 @@ $Manifest = @{
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($ManifestPath, $Manifest, $utf8NoBom)
 
-$RegistryPath = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.eruri.downloader"
-New-Item -Path $RegistryPath -Force | Out-Null
-Set-ItemProperty -Path $RegistryPath -Name "(default)" -Value $ManifestPath
+# Chrome is always registered; Edge and Brave read their own registry keys.
+$RegistryPaths = @(
+  "HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.eruri.downloader",
+  "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\com.eruri.downloader",
+  "HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.eruri.downloader"
+)
+foreach ($RegistryPath in $RegistryPaths) {
+  New-Item -Path $RegistryPath -Force | Out-Null
+  Set-ItemProperty -Path $RegistryPath -Name "(default)" -Value $ManifestPath
+}
 
 if (!(Test-Path $HelperTarget)) { throw "Install verification failed: helper missing at $HelperTarget" }
 if (!(Test-Path $LauncherTarget)) { throw "Install verification failed: launcher missing at $LauncherTarget" }
@@ -114,4 +125,4 @@ Write-Host "Installed native host manifest:"
 Write-Host "  $ManifestPath"
 Write-Host ""
 Write-Host "Next: restart Chrome completely, reload the extension, then run:"
-Write-Host "  .\native\verify-install-windows.ps1 -ExtensionId $ExtensionId"
+Write-Host "  .\native\verify-install-windows.ps1"

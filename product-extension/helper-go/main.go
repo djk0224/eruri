@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,11 +12,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 type Message struct {
@@ -30,30 +34,59 @@ type Message struct {
 
 type Response map[string]any
 
+type incoming struct {
+	msg Message
+	err error
+}
+
 func main() {
-	reader := bufio.NewReader(os.Stdin)
-	for {
-		msg, err := readMessage(reader)
-		if err != nil {
-			if errors.Is(err, io.EOF) {
+	// Chrome closes stdin when the extension disconnects the port (e.g. the user
+	// cancels). Messages are read on their own goroutine so that stdin closing can
+	// cancel an ffmpeg run that is still in progress.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	messages := make(chan incoming)
+	go func() {
+		defer close(messages)
+		reader := bufio.NewReader(os.Stdin)
+		for {
+			msg, err := readMessage(reader)
+			if err != nil {
+				cancel()
+				if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+					messages <- incoming{err: err}
+				}
 				return
 			}
-			_ = sendMessage(Response{"ok": false, "error": err.Error()})
+			select {
+			case messages <- incoming{msg: msg}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	for in := range messages {
+		if in.err != nil {
+			_ = sendMessage(Response{"ok": false, "error": in.err.Error()})
 			return
 		}
-
-		if err := handle(msg); err != nil {
+		if err := handle(ctx, in.msg); err != nil {
+			// After a cancel the extension is gone and this write fails harmlessly.
 			_ = sendMessage(Response{"ok": false, "error": err.Error()})
 		}
 	}
 }
 
-func handle(msg Message) error {
+func handle(ctx context.Context, msg Message) error {
 	switch msg.Type {
 	case "WRITE_TEXT":
 		return writeText(msg)
 	case "DOWNLOAD_HLS":
-		return downloadHLS(msg)
+		return downloadHLS(ctx, msg)
 	default:
 		return fmt.Errorf("unsupported message type: %s", msg.Type)
 	}
@@ -74,7 +107,7 @@ func writeText(msg Message) error {
 	return sendMessage(Response{"ok": true, "output": output, "bytes": fileSize(info)})
 }
 
-func downloadHLS(msg Message) error {
+func downloadHLS(ctx context.Context, msg Message) error {
 	if msg.URL == "" || msg.OutputPath == "" {
 		return errors.New("url and outputPath are required")
 	}
@@ -84,8 +117,13 @@ func downloadHLS(msg Message) error {
 		return err
 	}
 
+	// ffmpeg writes to a temporary name and the file is renamed only on success,
+	// so a cancelled or failed download never leaves a truncated .mp4 behind.
+	partial := partialPath(output)
+	defer os.Remove(partial)
+
 	if msg.SubtitleURL == "" {
-		if err := runFFmpeg([]string{"-y"}, headerArgs(msg.Headers), []string{"-i", msg.URL, "-c", "copy", output}, progressOptions{
+		if err := runFFmpeg(ctx, []string{"-y"}, headerArgs(msg.Headers), []string{"-i", msg.URL, "-c", "copy", partial}, progressOptions{
 			Stage:           "video",
 			StartPercent:    0,
 			EndPercent:      100,
@@ -100,7 +138,7 @@ func downloadHLS(msg Message) error {
 		defer os.Remove(tempVideo)
 		defer os.Remove(tempSubtitle)
 
-		if err := runFFmpeg([]string{"-y"}, headerArgs(msg.Headers), []string{"-i", msg.URL, "-c", "copy", tempVideo}, progressOptions{
+		if err := runFFmpeg(ctx, []string{"-y"}, headerArgs(msg.Headers), []string{"-i", msg.URL, "-c", "copy", tempVideo}, progressOptions{
 			Stage:           "video",
 			StartPercent:    0,
 			EndPercent:      90,
@@ -111,11 +149,11 @@ func downloadHLS(msg Message) error {
 		}
 
 		_ = sendMessage(Response{"ok": true, "type": "progress", "stage": "subtitle", "percent": 91, "label": "자막 다운로드 중"})
-		if err := downloadFile(msg.SubtitleURL, tempSubtitle); err != nil {
+		if err := downloadFile(ctx, msg.SubtitleURL, tempSubtitle, msg.Headers); err != nil {
 			return err
 		}
 
-		if err := runFFmpeg([]string{"-y"}, nil, []string{
+		if err := runFFmpeg(ctx, []string{"-y"}, nil, []string{
 			"-i", tempVideo,
 			"-i", tempSubtitle,
 			"-map", "0",
@@ -124,7 +162,7 @@ func downloadHLS(msg Message) error {
 			"-c:a", "copy",
 			"-c:s", "mov_text",
 			"-metadata:s:s:0", "language=kor",
-			output,
+			partial,
 		}, progressOptions{
 			Stage:        "mux",
 			StartPercent: 92,
@@ -135,8 +173,19 @@ func downloadHLS(msg Message) error {
 		}
 	}
 
+	if err := os.Rename(partial, output); err != nil {
+		return err
+	}
+
 	info, _ := os.Stat(output)
 	return sendMessage(Response{"ok": true, "output": output, "bytes": fileSize(info)})
+}
+
+// partialPath keeps the real extension last so ffmpeg still picks the container
+// from it: "lecture.mp4" -> "lecture.part.mp4".
+func partialPath(output string) string {
+	ext := filepath.Ext(output)
+	return strings.TrimSuffix(output, ext) + ".part" + ext
 }
 
 type progressOptions struct {
@@ -147,7 +196,7 @@ type progressOptions struct {
 	DurationSeconds float64
 }
 
-func runFFmpeg(prefix []string, headers []string, suffix []string, options progressOptions) error {
+func runFFmpeg(ctx context.Context, prefix []string, headers []string, suffix []string, options progressOptions) error {
 	ffmpegPath, err := findFFmpeg()
 	if err != nil {
 		return err
@@ -157,13 +206,16 @@ func runFFmpeg(prefix []string, headers []string, suffix []string, options progr
 	args = append(args, headers...)
 	args = append(args, suffix...)
 
-	cmd := exec.Command(ffmpegPath, args...)
+	// CommandContext kills ffmpeg when the extension cancels, instead of leaving it
+	// running after this helper exits.
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	cmd.WaitDelay = 5 * time.Second
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return err
 	}
-	cmd.Stdout = io.Discard
-	cmd.Stdin = nil
+	// Leave Stdout/Stdin nil (the null device): this process's stdout is the
+	// native messaging channel and must never receive ffmpeg output.
 
 	if err := cmd.Start(); err != nil {
 		return err
@@ -184,6 +236,9 @@ func runFFmpeg(prefix []string, headers []string, suffix []string, options progr
 	}
 
 	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("download cancelled: %w", ctx.Err())
+		}
 		return fmt.Errorf("ffmpeg failed: %w: %s", err, stderrTail.String())
 	}
 	return nil
@@ -257,9 +312,16 @@ func headerArgs(headers map[string]string) []string {
 	return []string{"-headers", strings.Join(lines, "\r\n") + "\r\n"}
 }
 
-func downloadFile(url string, output string) error {
-	client := &http.Client{}
-	resp, err := client.Get(url)
+func downloadFile(ctx context.Context, url string, output string, headers map[string]string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	client := &http.Client{Timeout: 2 * time.Minute}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -353,14 +415,15 @@ func sendMessage(message Response) error {
 	if err != nil {
 		return err
 	}
-	header := make([]byte, 4)
-	binary.LittleEndian.PutUint32(header, uint32(len(body)))
-	if _, err := os.Stdout.Write(header); err != nil {
-		return err
-	}
-	_, err = os.Stdout.Write(body)
+	frame := make([]byte, 4, 4+len(body))
+	binary.LittleEndian.PutUint32(frame, uint32(len(body)))
+	frame = append(frame, body...)
+	_, err = messageOut.Write(frame)
 	return err
 }
+
+// messageOut is the native messaging channel back to Chrome. Tests swap it out.
+var messageOut io.Writer = os.Stdout
 
 func fileSize(info os.FileInfo) int64 {
 	if info == nil {

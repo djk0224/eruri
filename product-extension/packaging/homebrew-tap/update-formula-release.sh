@@ -32,7 +32,6 @@ url = os.environ["URL"]
 sha256 = os.environ["SHA256"]
 homepage = os.environ["HOMEPAGE"]
 
-text = re.sub(r'^\s*version\s+".*"$', f'  version "{version}"', text, count=1, flags=re.M)
 text = re.sub(r'^\s*url\s+".*"$', f'  url "{url}"', text, count=1, flags=re.M)
 text = re.sub(r'^\s*sha256\s+".*"$', f'  sha256 "{sha256}"', text, count=1, flags=re.M)
 text = re.sub(r'^\s*homepage\s+".*"$', f'  homepage "{homepage}"', text, count=1, flags=re.M)

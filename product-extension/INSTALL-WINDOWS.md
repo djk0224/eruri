@@ -32,16 +32,15 @@ C:\EruriDownloader\
 2. **개발자 모드**를 켭니다.
 3. **압축해제된 확장 프로그램을 로드합니다** 를 클릭합니다.
 4. **압축을 푼 폴더**(`manifest.json`이 있는 폴더)를 선택합니다.
-5. 확장 카드에 표시된 **Extension ID**를 복사합니다. (예: `abcdefghijklmnopqrstuvwxyzabcdef`)
+
+확장 ID는 항상 `lkgeajkjfaagnfgpebhbfecnjeohdela`로 고정되어 있어 따로 복사할 필요가 없습니다.
 
 ### 3. Native helper 설치
 
 압축을 푼 폴더에서 **`install.bat`** 을 더블클릭합니다.
 
 - SmartScreen 경고가 나오면 **추가 정보** → **실행** (배포 파일이 서명되지 않은 경우)
-- 프롬프트에 Extension ID를 붙여넣고 Enter
-
-설치가 끝나면 helper·ffmpeg·Chrome native manifest가 등록됩니다.
+설치가 끝나면 helper·ffmpeg·native manifest가 Chrome(및 Edge, Brave)에 등록됩니다.
 
 ### 4. Chrome 재시작
 
@@ -74,8 +73,8 @@ C:\Users\<사용자>\Downloads\<강의명>\<주차>\학습자료
 ```powershell
 cd C:\EruriDownloader
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\native\install-helper-windows.ps1 <chrome-extension-id>
-.\native\verify-install-windows.ps1 -ExtensionId <chrome-extension-id>
+.\native\install-helper-windows.ps1
+.\native\verify-install-windows.ps1
 ```
 
 ## 문제 해결
@@ -90,12 +89,12 @@ Test-Path .\dist\helper\windows-x64\eruri-downloader-helper.exe
 둘 다 `True` 여야 합니다. 아니면 zip을 다시 받으세요.
 
 ```powershell
-.\native\install-helper-windows.ps1 <chrome-extension-id>
+.\native\install-helper-windows.ps1
 ```
 
-### Extension ID가 바뀐 경우
+### 이전 버전(0.1.x)에서 업데이트한 경우
 
-확장을 삭제 후 다시 Load unpacked 하면 ID가 바뀝니다. **`install.bat`을 새 ID로 다시 실행**하세요.
+0.1.x는 설치할 때마다 확장 ID가 달랐습니다. 새 버전은 ID가 고정되므로 **`install.bat`을 한 번 다시 실행**해 native helper를 새 ID로 등록하세요.
 
 ### 주차가 전부 `미분류`
 

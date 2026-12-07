@@ -41,6 +41,8 @@ rm -f "$ZIP_PATH"
   zip -r "$ZIP_PATH" . \
     -x "helper-go/*" \
     -x "scripts/*" \
+    -x "tests/*" \
+    -x "package.json" \
     -x "package-release.sh" \
     -x "native/eruri-native-helper.js" \
     -x "native/eruri-native-helper" \

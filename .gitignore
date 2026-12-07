@@ -5,3 +5,4 @@ product-extension/packaging/homebrew-tap/sources/*.tar.gz
 product-extension/dist/helper/
 .env
 .env.*
+*.pem
