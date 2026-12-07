@@ -20,24 +20,15 @@ if not exist "%~dp0native\install-helper-windows.ps1" (
   exit /b 1
 )
 
-echo Before continuing:
+echo Load the extension in Chrome if you have not yet:
 echo   1. Open chrome://extensions
 echo   2. Enable Developer mode
 echo   3. Load unpacked -^> select THIS folder:
 echo      %~dp0
-echo   4. Copy the Extension ID shown on the card
 echo.
 
-set "EXTENSION_ID="
-set /p EXTENSION_ID=Paste Chrome Extension ID: 
-if "%EXTENSION_ID%"=="" (
-  echo [ERROR] Extension ID is required.
-  exit /b 1
-)
-
-echo.
 echo Installing native helper...
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0native\install-helper-windows.ps1" -ExtensionId "%EXTENSION_ID%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0native\install-helper-windows.ps1"
 if errorlevel 1 (
   echo.
   echo [ERROR] Install failed.
@@ -46,7 +37,7 @@ if errorlevel 1 (
 
 echo.
 echo Verifying install...
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0native\verify-install-windows.ps1" -ExtensionId "%EXTENSION_ID%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0native\verify-install-windows.ps1"
 if errorlevel 1 (
   echo.
   echo [ERROR] Verify failed.

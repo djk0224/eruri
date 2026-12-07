@@ -30,7 +30,7 @@ brew trust djk0224/eruri-downloader   # Homebrew 5+ 에서 요청 시
 brew install eruri-downloader
 ```
 
-설치 후 Chrome에서 `$(brew --prefix eruri-downloader)/share/eruri-downloader/extension` 을 Load unpacked 하고, `eruri-downloader-native-install <extension-id>` 로 native host를 등록합니다. 자세한 절차는 [`packaging/homebrew-tap/README.md`](packaging/homebrew-tap/README.md) 를 참고하세요.
+설치 후 Chrome에서 `$(brew --prefix eruri-downloader)/share/eruri-downloader/extension` 을 Load unpacked 하고, `eruri-downloader-native-install` 로 native host를 등록합니다(ID 입력 불필요). 자세한 절차는 [`packaging/homebrew-tap/README.md`](packaging/homebrew-tap/README.md) 를 참고하세요.
 
 로컬 저장소에서 tap을 직접 쓰려면 `./packaging/homebrew-tap/install.sh` 를 실행합니다.
 
@@ -40,13 +40,13 @@ brew install eruri-downloader
 ./packaging/publish-github-release.sh
 ```
 
-또는 `git tag v0.1.0 && git push origin v0.1.0` 으로 CI release를 트리거합니다.
+이 스크립트는 확인 후 `v<version>` 태그만 push하고, 나머지(Formula 설치 테스트, Release 생성, tap 갱신)는 CI(`.github/workflows/release.yml`)가 합니다. 자세한 절차는 [`packaging/homebrew-tap/README.md`](packaging/homebrew-tap/README.md)를 보세요.
 
 ### Windows (GitHub Release zip, 권장)
 
 1. [GitHub Releases](https://github.com/djk0224/eruri/releases/latest)에서 `eruri-lecture-downloader-product.zip` 다운로드
 2. 압축 해제 → `chrome://extensions` 에서 **압축을 푼 폴더** Load unpacked
-3. **`install.bat`** 실행 → Extension ID 입력
+3. **`install.bat`** 실행 (Extension ID 입력 불필요)
 
 자세한 절차·문제 해결: [`INSTALL-WINDOWS.md`](INSTALL-WINDOWS.md)
 
@@ -71,7 +71,7 @@ Native manifest:      macOS  → ~/Library/Application Support/Google/Chrome/Nat
 
 ```powershell
 # Windows
-.\native\verify-install-windows.ps1 -ExtensionId <chrome-extension-id>
+.\native\verify-install-windows.ps1
 ```
 
 `install-native-host.sh` / `install-windows.ps1` 은 **개발용(Node.js, repo 경로)** 입니다. 배포/클린 설치에는 쓰지 마세요.
@@ -113,11 +113,11 @@ zip에 `dist/helper/windows-x64/ffmpeg.exe` 가 없으면 Windows native 설치�
 
 ### macOS
 
-1. Chrome에 확장을 로드하고 `chrome://extensions` 에서 Extension ID를 복니다.
+1. Chrome에 확장을 로드합니다. (확장 ID는 `manifest.json`의 `key`로 고정: `lkgeajkjfaagnfgpebhbfecnjeohdela`)
 2. `product-extension` 폴더에서 실행:
 
 ```bash
-./native/install-helper-mac.sh <chrome-extension-id>
+./native/install-helper-mac.sh
 ./native/verify-install-mac.sh
 ```
 
@@ -129,13 +129,13 @@ zip에 `dist/helper/windows-x64/ffmpeg.exe` 가 없으면 Windows native 설치�
 
 **수동 (PowerShell):**
 
-1. Chrome에 확장을 로드하고 Extension ID를 복습니다.
+1. Chrome에 확장을 로드합니다.
 2. 압축을 푼 폴더(또는 `product-extension`)에서:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\native\install-helper-windows.ps1 <chrome-extension-id>
-.\native\verify-install-windows.ps1 -ExtensionId <chrome-extension-id>
+.\native\install-helper-windows.ps1
+.\native\verify-install-windows.ps1
 ```
 
 3. Chrome을 **완전히 종료**한 뒤 다시 실행하고 확장을 새로고침합니다.
@@ -166,11 +166,11 @@ Test-Path .\dist\helper\windows-x64\eruri-downloader-helper.exe
 2. native helper 재설치:
 
 ```powershell
-.\native\install-helper-windows.ps1 <chrome-extension-id>
-.\native\verify-install-windows.ps1 -ExtensionId <chrome-extension-id>
+.\native\install-helper-windows.ps1
+.\native\verify-install-windows.ps1
 ```
 
-3. Extension ID가 바뀌었으면(확장 삭제 후 재로드 등) 설치 스크립트를 새 ID로 다시 실행합니다.
+3. 0.1.x에서 업데이트했다면 확장 ID가 바뀌었으므로 설치 스크립트를 한 번 다시 실행합니다.
 
 **주차가 전부 `미분류`로 표시**
 

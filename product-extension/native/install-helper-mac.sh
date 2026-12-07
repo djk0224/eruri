@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 1 ]; then
-  echo "Usage: $0 <chrome-extension-id>" >&2
+if [ "$#" -gt 1 ]; then
+  echo "Usage: $0 [chrome-extension-id]" >&2
   exit 1
 fi
 
-EXTENSION_ID="$1"
+# Fixed by the "key" in manifest.json; pass a value only for a custom build.
+EXTENSION_ID="${1:-lkgeajkjfaagnfgpebhbfecnjeohdela}"
+if ! [[ "$EXTENSION_ID" =~ ^[a-p]{32}$ ]]; then
+  echo "Invalid extension ID: $EXTENSION_ID (expected 32 letters a-p)" >&2
+  exit 1
+fi
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ARCH="$(uname -m)"
 case "$ARCH" in

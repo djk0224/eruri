@@ -74,7 +74,7 @@ PY
   fi
 else
   echo "[FAIL] native manifest not installed: $MANIFEST_PATH"
-  echo "Run: ./native/install-helper-mac.sh <chrome-extension-id>"
+  echo "Run: ./native/install-helper-mac.sh"
   fail=1
 fi
 

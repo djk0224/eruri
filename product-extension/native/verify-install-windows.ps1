@@ -1,5 +1,5 @@
 param(
-  [string]$ExtensionId = ""
+  [string]$ExtensionId = "lkgeajkjfaagnfgpebhbfecnjeohdela"
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +25,7 @@ function Write-Check {
     Write-Host "[OK] $Message"
   } else {
     Write-Host "[FAIL] $Message"
-    script:fail = 1
+    $script:fail = 1
   }
 }
 
@@ -70,13 +70,9 @@ if (Test-Path $ManifestPath) {
   $manifest = Get-Content $ManifestPath -Raw | ConvertFrom-Json
   Write-Host "Manifest helper path: $($manifest.path)"
   Write-Check ($manifest.path -eq $LauncherInstalled) "manifest uses production launcher"
-  if ($ExtensionId) {
-    $expectedOrigin = "chrome-extension://$ExtensionId/"
-    $registeredOrigin = $manifest.allowed_origins | Select-Object -First 1
-    Write-Check ($registeredOrigin -eq $expectedOrigin) "extension ID matches chrome://extensions"
-  } else {
-    Write-Host "[INFO] Pass -ExtensionId to verify Chrome extension ID match"
-  }
+  $expectedOrigin = "chrome-extension://$ExtensionId/"
+  $registeredOrigin = $manifest.allowed_origins | Select-Object -First 1
+  Write-Check ($registeredOrigin -eq $expectedOrigin) "manifest allows extension $ExtensionId"
 }
 
 Write-Host ""
@@ -85,6 +81,6 @@ if ($fail -eq 0) {
 } else {
   Write-Host "Verify failed."
   Write-Host "Reinstall with:"
-  Write-Host "  .\native\install-helper-windows.ps1 <chrome-extension-id>"
+  Write-Host "  .\native\install-helper-windows.ps1"
   exit 1
 }

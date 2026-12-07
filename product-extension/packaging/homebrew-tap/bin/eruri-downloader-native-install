@@ -1,9 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 1 ]; then
-  echo "Usage: eruri-downloader-native-install <chrome-extension-id>" >&2
-  echo "Find the ID at chrome://extensions (Developer mode)." >&2
+# Fixed by the "key" in manifest.json; scripts/check-extension-id.py keeps it in sync.
+DEFAULT_EXTENSION_ID="lkgeajkjfaagnfgpebhbfecnjeohdela"
+
+usage() {
+  cat <<EOF
+Usage: eruri-downloader-native-install [chrome-extension-id]
+
+Registers the Eruri Downloader native helper with Chrome and other installed
+Chromium browsers (Chrome Beta/Canary, Chromium, Brave, Edge).
+
+The extension ID is fixed, so the argument is only needed for a custom build.
+Default: $DEFAULT_EXTENSION_ID
+EOF
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+esac
+
+if [ "$#" -gt 1 ]; then
+  usage >&2
+  exit 1
+fi
+
+EXTENSION_ID="${1:-$DEFAULT_EXTENSION_ID}"
+if ! [[ "$EXTENSION_ID" =~ ^[a-p]{32}$ ]]; then
+  echo "Invalid extension ID: $EXTENSION_ID (expected 32 letters a-p)" >&2
   exit 1
 fi
 
@@ -19,12 +43,9 @@ if [ -z "$PREFIX" ] || [ ! -d "$PREFIX" ]; then
   exit 1
 fi
 
-EXTENSION_ID="$1"
 HELPER_INTERNAL="$PREFIX/bin/eruri-downloader-helper-internal"
 LAUNCHER="$PREFIX/libexec/launcher.sh"
 FFMPEG_PATH="$(brew --prefix ffmpeg)/bin/ffmpeg"
-MANIFEST_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
-MANIFEST_PATH="$MANIFEST_DIR/com.eruri.downloader.json"
 
 if [ ! -x "$HELPER_INTERNAL" ]; then
   echo "Helper binary not found: $HELPER_INTERNAL" >&2
@@ -41,9 +62,26 @@ if [ ! -x "$LAUNCHER" ]; then
   exit 1
 fi
 
-mkdir -p "$MANIFEST_DIR"
+SUPPORT="$HOME/Library/Application Support"
+# Chrome is always registered; the others only when their profile folder exists.
+BROWSER_DIRS=(
+  "Google/Chrome"
+  "Google/Chrome Beta"
+  "Google/Chrome Canary"
+  "Chromium"
+  "BraveSoftware/Brave-Browser"
+  "Microsoft Edge"
+)
 
-cat > "$MANIFEST_PATH" <<EOF
+installed=0
+for browser_dir in "${BROWSER_DIRS[@]}"; do
+  if [ "$browser_dir" != "Google/Chrome" ] && [ ! -d "$SUPPORT/$browser_dir" ]; then
+    continue
+  fi
+  manifest_dir="$SUPPORT/$browser_dir/NativeMessagingHosts"
+  manifest_path="$manifest_dir/com.eruri.downloader.json"
+  mkdir -p "$manifest_dir"
+  cat > "$manifest_path" <<EOF
 {
   "name": "com.eruri.downloader",
   "description": "Eruri Downloader native helper",
@@ -54,13 +92,14 @@ cat > "$MANIFEST_PATH" <<EOF
   ]
 }
 EOF
+  echo "Registered: $manifest_path"
+  installed=$((installed + 1))
+done
 
-echo "Installed native host manifest:"
-echo "  $MANIFEST_PATH"
-echo "Helper launcher:"
-echo "  $LAUNCHER"
-echo "ffmpeg (Homebrew):"
-echo "  $FFMPEG_PATH"
 echo
-echo "Next: quit Chrome completely, reopen, reload the extension, then run:"
+echo "Extension ID: $EXTENSION_ID"
+echo "Helper launcher: $LAUNCHER"
+echo "ffmpeg (Homebrew): $FFMPEG_PATH"
+echo
+echo "Next: quit the browser completely, reopen, reload the extension, then run:"
 echo "  eruri-downloader-verify"
