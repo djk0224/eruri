@@ -14,6 +14,7 @@ import {
   isCourseHomeDiagnostic,
   isEruriRelated,
   isKoreanSubtitleUrl,
+  isMediaSegmentUrl,
   isTransientScriptTargetError,
   isTranscriptUrl,
   pickKoreanSubtitleUrl,
@@ -70,6 +71,24 @@ test("classifyResource sorts captured requests into video, subtitle, transcript"
   assert.equal(classifyResource("https://eruri.kangwon.ac.kr/caption/list.php"), "transcript");
   assert.equal(classifyResource("https://eruri.kangwon.ac.kr/lib/javascript.php/1/caption.js"), null);
   assert.equal(classifyResource("https://cdn.example/app.js"), null);
+});
+
+test("classifyResource marks HLS/DASH segments, even under a .mp4 path", () => {
+  // Shape of the URLs a real Eruri lecture requested (ids replaced).
+  const base = "https://vod.edge.example/hls/TOKEN__/abc/mp4/abc.mp4/";
+  assert.equal(classifyResource(base + "index.m3u8"), "video");
+  assert.equal(classifyResource(base + "segment-1-v1-a1.ts"), "segment");
+  assert.equal(classifyResource(base + "segment-2-v1-a1.ts?token=1"), "segment");
+  assert.equal(classifyResource("https://cdn.example/dash/chunk-5.m4s"), "segment");
+  assert.equal(
+    classifyResource("https://sub.edge.example/abc/subtitle/ko-KR/abc-ko-KR-generated-x.vtt"),
+    "subtitle"
+  );
+  assert.equal(classifyResource("https://cdn.example/lecture.mp4"), "video");
+
+  assert.ok(isMediaSegmentUrl(base + "segment-1-v1-a1.ts"));
+  assert.ok(!isMediaSegmentUrl("https://cdn.example/ts/lecture.mp4"), "'ts' as a folder is not a segment");
+  assert.ok(!isMediaSegmentUrl("https://cdn.example/stats"));
 });
 
 test("subtitleLanguage ignores the host and matches whole tokens", () => {

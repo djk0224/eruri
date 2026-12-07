@@ -72,7 +72,23 @@ export function isCaptureReady(latest) {
   return Boolean(latest.hlsUrl);
 }
 
+// HLS/DASH media segments (.ts, .m4s). Checked on the last path part only: Eruri's
+// segment URLs look like ".../lecture.mp4/segment-12-v1-a1.ts", so the ".mp4" earlier
+// in the path would otherwise make every segment look like a video.
+export function isMediaSegmentUrl(rawUrl) {
+  let pathname;
+  try {
+    pathname = new URL(rawUrl).pathname;
+  } catch {
+    pathname = String(rawUrl || "").split(/[?#]/)[0];
+  }
+  return /\.(?:ts|m4s)$/i.test(pathname);
+}
+
+// Returns "segment" for media segments so callers can skip them: a playing lecture
+// requests one every few seconds and none of them is needed to download it.
 export function classifyResource(rawUrl) {
+  if (isMediaSegmentUrl(rawUrl)) return "segment";
   const url = rawUrl.toLowerCase();
   if (VIDEO_EXTENSIONS.some((ext) => url.includes(ext))) return "video";
   if (SUBTITLE_EXTENSIONS.some((ext) => url.includes(ext))) return "subtitle";
