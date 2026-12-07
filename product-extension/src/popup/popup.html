@@ -10,10 +10,16 @@
   <body>
     <div class="app">
       <header class="top">
+        <button id="backToCourses" type="button" class="round-btn back-btn" title="강좌 목록으로" aria-label="강좌 목록으로" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
+        </button>
         <div class="top-text">
           <h1 id="courseTitle">강의 다운로드</h1>
           <p id="listMeta" class="top-meta"></p>
         </div>
+        <button id="popOut" type="button" class="round-btn" title="크기를 바꿀 수 있는 창으로 열기" aria-label="창으로 열기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 4.5h6v6M19.5 4.5l-7.5 7.5M10.5 6H6.5a2 2 0 0 0-2 2v9.5a2 2 0 0 0 2 2H16a2 2 0 0 0 2-2v-4"/></svg>
+        </button>
         <button id="rescan" type="button" class="round-btn" title="지금 페이지에서 목록 다시 만들기" aria-label="목록 다시 만들기" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2"/></svg>
         </button>
@@ -43,6 +49,7 @@
           <h2 id="emptyTitle">강좌 홈에서 목록을 만들어 주세요</h2>
           <p id="emptyText"></p>
         </div>
+        <ul id="courseList" class="courses" hidden></ul>
         <button id="emptyAction" type="button" class="btn primary block">이 페이지에서 목록 만들기</button>
       </section>
 

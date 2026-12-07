@@ -19,26 +19,38 @@
       return true;
     }
 
+    if (message?.type === "SCAN_COURSE") {
+      scanCourseFromHere(message.course)
+        .then((diagnostic) => {
+          chrome.runtime.sendMessage({ type: "SAVE_DIAGNOSTIC", payload: diagnostic }, () => {
+            sendResponse({ ok: true, result: diagnostic });
+          });
+        })
+        .catch((error) => sendResponse({ ok: false, error: error.message }));
+      return true;
+    }
+
     if (message?.type !== "RUN_PAGE_DIAGNOSTIC") return false;
 
-    try {
-      const diagnostic = collectPageDiagnostic();
-      chrome.runtime.sendMessage({ type: "SAVE_DIAGNOSTIC", payload: diagnostic }, () => {
-        sendResponse({ ok: true, result: diagnostic });
-      });
-      return true;
-    } catch (error) {
-      sendResponse({ ok: false, error: error.message });
-      return false;
-    }
+    collectPageDiagnostic()
+      .then((diagnostic) => {
+        chrome.runtime.sendMessage({ type: "SAVE_DIAGNOSTIC", payload: diagnostic }, () => {
+          sendResponse({ ok: true, result: diagnostic });
+        });
+      })
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
   });
 
-  function collectPageDiagnostic() {
+  async function collectPageDiagnostic() {
     const links = collectLinks();
     const media = collectMediaElements();
     const scripts = collectScriptCandidates();
     const transcripts = collectTranscriptCandidates();
-    const courseMap = collectCourseMap(links);
+    // Only a course home's own weeks make a course list. Other pages (the main
+    // dashboard's to-do list, for one) link activities of several courses at once.
+    const courseMap = isCourseHomePage() ? await collectFullCourseMap() : null;
+    const courses = collectEnrolledCourses();
     const quizReview = collectQuizReview();
     const quizPageContext = collectQuizPageContext();
     const assignPage = collectAssignPage();
@@ -60,6 +72,7 @@
       scripts,
       transcripts,
       courseMap,
+      courses,
       quizReview,
       quizPageContext,
       assignPage,
@@ -70,6 +83,89 @@
         transcriptLike: findTranscriptLike([...links, ...scripts])
       }
     };
+  }
+
+  // The course home shows only this week and a to-do list of unfinished items;
+  // every week is on the "주차별 학습" view (mode=sections), read here without
+  // leaving the page. Falls back to what the current page shows.
+  async function collectFullCourseMap() {
+    const here = collectCourseMap(null, document);
+    const termStart = collectTermStart();
+    const url = new URL(location.href);
+    if (url.searchParams.get("mode") !== "sections") {
+      try {
+        const doc = await fetchWeeklyView(url.searchParams.get("id"));
+        const full = collectCourseMap(null, doc);
+        if (full?.activities?.length >= (here?.activities?.length || 0)) {
+          return { ...full, termStart, source: "sections" };
+        }
+      } catch {
+        /* keep what this page shows */
+      }
+    }
+    return here ? { ...here, termStart, source: "page" } : null;
+  }
+
+  async function fetchWeeklyView(courseId) {
+    const response = await fetch(`${location.origin}/course/view.php?id=${encodeURIComponent(courseId)}&mode=sections`, {
+      credentials: "include"
+    });
+    if (!response.ok) throw new Error(`강좌를 불러오지 못했어요 (${response.status})`);
+    return new DOMParser().parseFromString(await response.text(), "text/html");
+  }
+
+  // Builds another course's list from this page (the main page's course picker)
+  // without leaving it: its weekly view is fetched and read here.
+  async function scanCourseFromHere(course) {
+    const id = String(course?.id || "");
+    if (!/^\d+$/.test(id)) throw new Error("강좌를 알 수 없어요.");
+    const doc = await fetchWeeklyView(id);
+    const courseMap = collectCourseMap(null, doc);
+    if (!courseMap) throw new Error("이 강좌에서 받을 항목을 찾지 못했어요.");
+    return {
+      url: `${location.origin}/course/view.php?id=${id}`,
+      title: doc.title || course.title || "",
+      capturedAt: new Date().toISOString(),
+      links: [],
+      readFrom: location.href,
+      courseMap: { ...courseMap, termLabel: course.term || "", source: "sections-remote" }
+    };
+  }
+
+  // "2026년 2학기 교과과정 …" on the main page's course cards -> "2026-2학기".
+  function termLabelFromText(text) {
+    const match = String(text || "").match(/(\d{4})\s*년\s*(1|2|여름|겨울)\s*(?:계절)?\s*학기/);
+    return match ? `${match[1]}-${match[2]}학기` : "";
+  }
+
+  function isCourseHomePage() {
+    return location.pathname === "/course/view.php" && /[?&]id=\d+/.test(location.search);
+  }
+
+  // Courses this page links to (the main page lists the enrolled ones), so the
+  // popup can offer them when it is opened outside a course.
+  function collectEnrolledCourses() {
+    const byId = new Map();
+    for (const node of document.querySelectorAll('a[href*="/course/view.php"]')) {
+      const url = absoluteUrl(node.getAttribute("href"));
+      const id = url && new URL(url).pathname === "/course/view.php" ? new URL(url).searchParams.get("id") : "";
+      if (!id || id === "1") continue;
+      // The title attribute holds the bare course name; the visible text adds the
+      // professor's initial or the term and campus.
+      const named = (node.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+      const text = textOf(node).replace(/\s+/g, " ").trim();
+      const term = termLabelFromText(text);
+      const known = byId.get(id);
+      if (!known) byId.set(id, { id, url: `${location.origin}/course/view.php?id=${id}`, title: named || text, named: Boolean(named), term });
+      else {
+        if (named && !known.named) Object.assign(known, { title: named, named: true });
+        if (term && !known.term) known.term = term;
+      }
+    }
+    return [...byId.values()]
+      .filter((course) => course.title && !/^\d{1,2}\s*주차/.test(course.title))
+      .map(({ id, url, title, term }) => ({ id, url, title, term }))
+      .slice(0, 30);
   }
 
   async function autoPlayMedia() {
@@ -150,12 +246,14 @@
 
   globalThis.__eruriTryAutoplay = autoPlayMedia;
 
-  function collectCourseMap(_links) {
-    const activities = collectCourseActivitiesFromDom();
+  function collectCourseMap(_links, root = document) {
+    const activities = collectCourseActivitiesFromDom(root);
 
+    // A link can appear twice (to-do list, notices); keep the copy that sits in a week.
     const byUrl = new Map();
     for (const activity of activities) {
-      if (!byUrl.has(activity.url)) byUrl.set(activity.url, activity);
+      const known = byUrl.get(activity.url);
+      if (!known || (!known.week && activity.week)) byUrl.set(activity.url, activity);
     }
 
     const uniqueActivities = fillMissingWeeksFromNeighbors(Array.from(byUrl.values()));
@@ -175,8 +273,7 @@
         others: uniqueActivities.filter((item) => item.type === "other").length
       },
       weeks,
-      activities: uniqueActivities,
-      termStart: collectTermStart()
+      activities: uniqueActivities
     };
   }
 
@@ -221,8 +318,8 @@
     return "other";
   }
 
-  function collectCourseActivitiesFromDom() {
-    return Array.from(document.querySelectorAll("a[href]"))
+  function collectCourseActivitiesFromDom(root = document) {
+    return Array.from(root.querySelectorAll("a[href]"))
       .map((node) => {
         const url = absoluteUrl(node.getAttribute("href"));
         if (!url || !isCourseActivityUrl(url)) return null;
@@ -235,7 +332,7 @@
           type: classifyActivity(url),
           title,
           week: normalizeInferredWeek(inferWeekFromContext(node, label, title)),
-          status: inferStatus(label),
+          status: inferStatus(textOf(node)),
           duration: inferDuration(label),
           url,
           selector: selectorFor(node)
@@ -244,7 +341,17 @@
       .filter(Boolean);
   }
 
+  // Activity links on the weekly view wrap the name in .activityname next to
+  // screen-reader text ("활동 … 선택") and the play time; read the name itself.
   function linkLabel(node) {
+    const name = node.querySelector?.(".activityname, .instancename");
+    if (name) {
+      const clone = name.cloneNode(true);
+      clone.querySelectorAll(".accesshide, .sr-only").forEach((hidden) => hidden.remove());
+      const title = textOf(clone);
+      const playtime = textOf(node.querySelector(".text-playtime"));
+      if (title) return playtime ? `${title} ${playtime}` : title;
+    }
     return textOf(node)
       || node.getAttribute("title")
       || node.getAttribute("aria-label")
@@ -544,8 +651,9 @@
     const breadcrumb = collectBreadcrumbContext();
     const description = extractAssignDescription();
     const submissions = collectAssignSubmissions();
+    const attachments = collectAssignAttachments();
 
-    if (!description && !submissions.length) return null;
+    if (!description && !submissions.length && !attachments.length) return null;
 
     return {
       kind: "assign",
@@ -555,6 +663,7 @@
       courseName: breadcrumb.courseName,
       weekLabel: breadcrumb.weekLabel,
       description,
+      attachments,
       submissions
     };
   }
@@ -566,6 +675,11 @@
       textOf(document.querySelector("h1"));
 
     if (fromHeading) return fromHeading;
+
+    // Eruri's assignment page has no heading; the breadcrumb ends with its name.
+    const crumbs = [...document.querySelectorAll(".breadcrumb li, ol.breadcrumb li")].map((node) => textOf(node));
+    const last = crumbs[crumbs.length - 1] || "";
+    if (crumbs.length > 2 && last && !/^\d{1,2}\s*주차$/.test(last)) return last;
 
     const fromTitle = document.title
       .replace(/\s*\|\s*강원대학교LXP\s*$/, "")
@@ -582,7 +696,50 @@
       document.querySelector(".box.generalbox .no-overflow") ||
       document.querySelector("[data-region='activity-description']");
 
-    return textOf(introNode);
+    return readableText(introNode, ".assign-files, .file-list");
+  }
+
+  // The node's text with its paragraphs and line breaks kept (textOf flattens it
+  // to one line), leaving out the parts matched by skip.
+  function readableText(node, skip = "") {
+    if (!node) return "";
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll(["script", "style", skip].filter(Boolean).join(", ")).forEach((child) => child.remove());
+    clone.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+    clone.querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6, blockquote, pre").forEach((block) => block.append("\n"));
+    return clone.textContent
+      .split("\n")
+      .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  // Files the instructor attached to the assignment, and images placed in its
+  // description.
+  function collectAssignAttachments() {
+    const seen = new Set();
+    const found = [];
+    const add = (node, rawUrl) => {
+      const url = absoluteUrl(rawUrl);
+      if (!url) return;
+      const key = url.split("?")[0];
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ label: linkLabel(node) || "", url, filename: assignFileName(node, url) });
+    };
+    document
+      .querySelectorAll('a[href*="mod_assign/introattachment/"], a[href*="mod_assign/intro/"]')
+      .forEach((node) => add(node, node.getAttribute("href")));
+    document.querySelectorAll('img[src*="mod_assign/intro/"]').forEach((node) => add(node, node.getAttribute("src")));
+    return found;
+  }
+
+  // The link's title is the file's own name; the link text adds its size.
+  function assignFileName(node, url) {
+    const titled = (node.getAttribute?.("title") || "").trim();
+    if (/\.[A-Za-z0-9]{1,8}$/.test(titled)) return titled;
+    return extractSubmissionFilename(node.tagName === "IMG" ? "" : linkLabel(node), url);
   }
 
   function collectAssignSubmissions() {
@@ -598,7 +755,7 @@
         return {
           label,
           url,
-          filename: extractSubmissionFilename(label, url)
+          filename: assignFileName(node, url)
         };
       })
       .filter(Boolean);

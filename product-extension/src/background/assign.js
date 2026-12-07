@@ -26,7 +26,7 @@ import {
 import { loadTabDiagnostic, waitForTabComplete } from "./tabs.js";
 
 export async function exportAssign() {
-  const { lastDiagnostic = null } = await chrome.storage.local.get("lastDiagnostic");
+  const { pageDiagnostic: lastDiagnostic = null } = await chrome.storage.local.get("pageDiagnostic");
   const assignPage = lastDiagnostic?.assignPage;
 
   if (!assignPage) {
@@ -36,37 +36,50 @@ export async function exportAssign() {
   return saveAssignArtifacts(assignPage, lastDiagnostic);
 }
 
+// One folder per assignment in its week folder:
+//   03주차/과제1/과제 설명.md, the instructor's attachments, and 내 제출/ for
+//   the files submitted.
 export async function saveAssignArtifacts(assignPage, diagnostic, activityWeek = null, activity = null) {
   disarmMaterialDownloadInterceptState();
-  const basePath = await buildAssignExportBasePath(assignPage, diagnostic, activityWeek, activity);
+  const weekPath = await buildAssignExportBasePath(assignPage, diagnostic, activityWeek, activity);
+  const basePath = `${weekPath}/${sanitizePathPart(assignPage.title || "과제")}`;
+  const attachments = assignPage.attachments || [];
+  const submissions = assignPage.submissions || [];
   const results = [];
 
-  if (assignPage.description) {
-    const markdown = buildAssignDescriptionMarkdown(assignPage, diagnostic);
-    const assignName = sanitizePathPart(assignPage.title || "과제");
-    const descriptionPath = `${basePath}/${assignName} (과제 설명).md`;
-    await saveTextToDownloads(descriptionPath, markdown);
+  if (assignPage.description || attachments.length) {
+    const descriptionPath = `${basePath}/과제 설명.md`;
+    await saveTextToDownloads(descriptionPath, buildAssignDescriptionMarkdown(assignPage, diagnostic));
     results.push({ kind: "description", filename: descriptionPath });
   }
 
-  for (const submission of assignPage.submissions || []) {
-    const filename = `${basePath}/${sanitizePathPart(submission.filename)}`;
-    queueExplicitDownloadFilename(filename);
-    const downloadId = await chrome.downloads.download({
-      url: normalizeDownloadUrl(submission.url),
-      filename,
-      saveAs: false,
-      conflictAction: "uniquify"
-    });
-    await waitForDownloadComplete(downloadId);
-    results.push({ kind: "submission", filename, downloadId });
+  for (const file of attachments) {
+    results.push({ kind: "attachment", ...(await downloadAssignFile(file, `${basePath}/${sanitizePathPart(file.filename)}`)) });
+  }
+  for (const file of submissions) {
+    results.push({ kind: "submission", ...(await downloadAssignFile(file, `${basePath}/${ASSIGN_SUBMISSION_FOLDER}/${sanitizePathPart(file.filename)}`)) });
   }
 
   if (!results.length) {
-    throw new Error("저장할 과제 설명 또는 제출 파일을 찾지 못했습니다.");
+    throw new Error("저장할 과제 설명이나 파일을 찾지 못했어요.");
   }
 
   return { basePath, results };
+}
+
+export const ASSIGN_SUBMISSION_FOLDER = "내 제출";
+
+async function downloadAssignFile(file, filename) {
+  assertNotCancelled();
+  queueExplicitDownloadFilename(filename);
+  const downloadId = await chrome.downloads.download({
+    url: normalizeDownloadUrl(file.url),
+    filename,
+    saveAs: false,
+    conflictAction: "uniquify"
+  });
+  await waitForDownloadComplete(downloadId);
+  return { filename, downloadId };
 }
 
 export async function buildAssignExportBasePath(assignPage, diagnostic, activityWeek = null, activity = null) {
@@ -134,6 +147,8 @@ export async function downloadAssign(activity) {
       throw new Error("과제 설명 또는 제출 파일을 찾지 못했습니다.");
     }
 
+    // The name in the course list is the one the student picked it by.
+    if (activity.title) assignPage.title = activity.title;
     if (activity.week && !assignPage.weekLabel) {
       assignPage.weekLabel = `${String(activity.week).padStart(2, "0")}주차`;
     }

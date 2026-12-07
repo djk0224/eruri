@@ -17,7 +17,7 @@ import {
   saveDiagnostic,
   shouldCaptureRequest
 } from "./background/state.js";
-import { runPageDiagnosticForTab } from "./background/tabs.js";
+import { runPageDiagnosticForTab, scanCourseFromTab } from "./background/tabs.js";
 import { openSavedFolder } from "./background/saved.js";
 
 // A run lives only in this service worker's memory. If the worker restarts while
@@ -28,6 +28,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   await updateCapturedRequests(() => []);
   await chrome.storage.local.set({
     lastDiagnostic: null,
+    pageDiagnostic: null,
     watchedTabIds: [],
     runState: null
   });
@@ -100,6 +101,8 @@ async function handleMessage(message, sender) {
       return cancelActiveDownloadRun();
     case "OPEN_SAVED_FOLDER":
       return openSavedFolder(message.payload);
+    case "SCAN_COURSE":
+      return scanCourseFromTab(message.payload?.tabId, message.payload?.course);
     case "RUN_PAGE_DIAGNOSTIC":
       return runPageDiagnosticForTab(message.payload?.tabId);
     default:

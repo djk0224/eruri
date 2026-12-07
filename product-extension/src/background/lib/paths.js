@@ -223,6 +223,7 @@ export function resolveTermLabel({ termStart = "", fallbackDate = null } = {}) {
 // The term and course folder for a course home scan; the popup shows it and the
 // download plan uses the same one.
 export function termLabelForDiagnostic(diagnostic) {
+  if (diagnostic?.courseMap?.termLabel) return diagnostic.courseMap.termLabel;
   return resolveTermLabel({
     termStart: diagnostic?.courseMap?.termStart || "",
     fallbackDate: diagnostic?.savedAt || diagnostic?.capturedAt || null
@@ -289,7 +290,9 @@ export function sanitizePathPart(value) {
     .replace(/[\\/:*?"<>|]+/g, "_")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 120) || "untitled";
+    .slice(0, 120)
+    // Windows drops a trailing dot or space from a folder name ("과제 1.").
+    .replace(/[.\s]+$/, "") || "untitled";
 }
 
 export function buildDownloadFilename(rawUrl, preferredName) {
@@ -326,4 +329,36 @@ export function groupActivitiesByWeek(activities) {
     byWeek.get(key).activities.push(activity);
   }
   return Array.from(byWeek.values()).sort((a, b) => (a.week || 999) - (b.week || 999));
+}
+
+// Files listed on a Moodle folder page (mod/folder/view.php): their download URLs
+// and their paths inside the folder. Plain-text parsing: the service worker has no
+// DOMParser.
+export function parseFolderFileLinks(html, baseUrl) {
+  const files = new Map();
+  for (const match of String(html || "").matchAll(/href="([^"]*pluginfile\.php[^"]*\/mod_folder\/content\/[^"]*)"/gi)) {
+    let url;
+    try {
+      url = new URL(match[1].replace(/&amp;/g, "&"), baseUrl);
+    } catch {
+      continue;
+    }
+    const inside = url.pathname.split(/\/mod_folder\/content\/\d+\//)[1];
+    if (!inside) continue;
+    const relativePath = inside
+      .split("/")
+      .filter(Boolean)
+      .map((part) => {
+        try {
+          return sanitizePathPart(decodeURIComponent(part));
+        } catch {
+          return sanitizePathPart(part);
+        }
+      })
+      .join("/");
+    url.searchParams.delete("forcedownload");
+    const key = url.origin + url.pathname;
+    if (relativePath && !files.has(key)) files.set(key, { url: url.href, relativePath });
+  }
+  return [...files.values()];
 }

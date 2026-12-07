@@ -110,6 +110,15 @@ button {
   height: 600px;
 }
 
+/* Opened as its own window: fills it, whatever size it is dragged to. */
+body.is-window {
+  width: auto;
+}
+
+body.is-window .app {
+  height: 100vh;
+}
+
 /* ---------- header ---------- */
 
 .top {
@@ -168,6 +177,10 @@ h1 {
 
 .round-btn:active:not(:disabled) {
   transform: scale(0.94);
+}
+
+.back-btn {
+  margin-left: -8px;
 }
 
 .round-btn.is-busy svg {
@@ -600,6 +613,99 @@ input:focus-visible {
   color: var(--grey600);
   font-size: 15px;
   line-height: 1.55;
+}
+
+/* ---------- course picker (main page) ---------- */
+
+.empty.is-picking .empty-body {
+  flex: none;
+  align-items: flex-start;
+  padding: 4px 0 14px;
+  text-align: left;
+}
+
+.empty.is-picking .empty-icon {
+  display: none;
+}
+
+.empty.is-picking h2 {
+  font-size: 18px;
+}
+
+.empty.is-picking p {
+  font-size: 14px;
+}
+
+.courses {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.courses[hidden] {
+  display: none;
+}
+
+.course {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--grey900);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.course:hover:not(:disabled) {
+  background: var(--grey50);
+}
+
+.course:active:not(:disabled) {
+  background: var(--grey100);
+}
+
+.course:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.course-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.course-tag {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.course-chevron {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin: 0 4px 0 2px;
+  border-top: 2px solid var(--grey400);
+  border-right: 2px solid var(--grey400);
+  transform: rotate(45deg);
 }
 
 /* ---------- dock ---------- */

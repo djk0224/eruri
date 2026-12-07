@@ -62,6 +62,9 @@ export async function isAlreadySaved(activity, index) {
   const files = activity.type === "vod" && activity.targetBasePath ? [`${activity.targetBasePath}.mp4`] : entry?.files || [];
   const downloadIds = activity.type === "vod" ? [] : entry?.downloadIds || [];
   if (!files.length && !downloadIds.length) return false;
+  // Assignments saved before their attachments were (no per-assignment folder
+  // with 과제 설명.md) are fetched again to get them.
+  if (activity.type === "assign" && !files.some((path) => path.endsWith("/과제 설명.md"))) return false;
 
   if (files.length) {
     const exists = await statWithNativeHelper(files);

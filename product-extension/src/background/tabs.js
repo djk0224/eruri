@@ -70,6 +70,20 @@ export async function sendTabMessage(tabId, message) {
   return response;
 }
 
+// Builds a course's list from the tab showing the Eruri main page, without
+// navigating it (the content script fetches the course's weekly view).
+export async function scanCourseFromTab(tabId, course) {
+  if (typeof tabId !== "number") throw new Error("활성 탭을 찾을 수 없습니다.");
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.url?.startsWith("https://eruri.kangwon.ac.kr/")) {
+    throw new Error("Eruri 페이지에서 실행하세요.");
+  }
+  await ensureDiagnosticContentScript(tabId);
+  const response = await sendTabMessage(tabId, { type: "SCAN_COURSE", course });
+  if (response?.ok === false) throw new Error(response.error || "강좌를 불러오지 못했어요.");
+  return unwrapDiagnosticResult(response);
+}
+
 export async function runPageDiagnosticForTab(tabId) {
   if (typeof tabId !== "number") {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

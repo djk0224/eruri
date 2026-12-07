@@ -14,10 +14,19 @@ export function buildAssignDescriptionMarkdown(assignPage, diagnostic) {
     "",
     "## 과제 설명",
     "",
-    assignPage.description || ""
+    assignPage.description || "(설명 없음)"
   ];
 
-  return lines.join("\n");
+  const attachments = assignPage.attachments || [];
+  if (attachments.length) {
+    lines.push("", "## 첨부 파일", "", ...attachments.map((file) => `- ${file.filename}`));
+  }
+  const submissions = assignPage.submissions || [];
+  if (submissions.length) {
+    lines.push("", "## 내 제출 (내 제출 폴더)", "", ...submissions.map((file) => `- ${file.filename}`));
+  }
+
+  return `${lines.join("\n")}\n`;
 }
 
 export function buildQuizReviewMarkdown(quizReview, diagnostic) {
