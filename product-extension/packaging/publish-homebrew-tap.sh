@@ -22,7 +22,8 @@ if ! gh repo view "${GITHUB_OWNER}/${GITHUB_TAP_REPO}" >/dev/null 2>&1; then
   gh repo create "${GITHUB_OWNER}/${GITHUB_TAP_REPO}" --public --description "Homebrew tap for Eruri Lecture Downloader"
 fi
 
-TAP_REMOTE="git@github.com:${GITHUB_OWNER}/${GITHUB_TAP_REPO}.git"
+# CI passes an https remote with a token; locally the SSH remote is used.
+TAP_REMOTE="${TAP_REMOTE:-git@github.com:${GITHUB_OWNER}/${GITHUB_TAP_REPO}.git}"
 
 git clone --depth 1 "$TAP_REMOTE" "$WORK_DIR/tap" 2>/dev/null || {
   mkdir -p "$WORK_DIR/tap"

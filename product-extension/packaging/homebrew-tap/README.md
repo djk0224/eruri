@@ -2,7 +2,7 @@
 
 클린 macOS에서 **Go helper + ffmpeg(Homebrew) + Chrome 확장 파일**을 한 번에 설치합니다.
 
-## GitHub 설치 (권장)
+## 설치
 
 ```bash
 brew tap djk0224/eruri-downloader https://github.com/djk0224/homebrew-eruri-downloader
@@ -14,40 +14,53 @@ brew install eruri-downloader
 
 1. `chrome://extensions` → 개발자 모드 → **Load unpacked**
    - `$(brew --prefix eruri-downloader)/share/eruri-downloader/extension`
-2. `eruri-downloader-native-install <chrome-extension-id>`
+2. `eruri-downloader-native-install` (최초 1회, Extension ID 입력 불필요)
 3. Chrome 완전 종료 → 재실행 → `eruri-downloader-verify`
+
+확장 ID는 `manifest.json`의 `key`로 고정되어 있습니다(`lkgeajkjfaagnfgpebhbfecnjeohdela`).
+Chrome 외에 Chrome Beta/Canary, Chromium, Brave, Edge가 설치되어 있으면 함께 등록합니다.
+
+업데이트:
+
+```bash
+brew update && brew upgrade eruri-downloader
+```
+
+업데이트 후 `chrome://extensions`에서 확장을 새로고침하세요.
 
 ## 로컬 개발용 설치
 
-저장소를 클론한 뒤:
+저장소를 클론한 뒤 `product-extension`에서:
 
 ```bash
 ./packaging/homebrew-tap/install.sh
 ```
 
-## 유지보수자: GitHub 배포
+현재 체크아웃으로 tarball을 만들고, 임시 로컬 tap으로 설치한 뒤 `brew test`까지 실행합니다(CI와 같은 경로).
 
-`product-extension` 기준:
+## 유지보수자: 배포
 
-```bash
-./packaging/publish-github-release.sh
-```
+1. `product-extension/manifest.json`의 `version`을 올리고 main에 push
+2. `product-extension`에서:
 
-이 스크립트는 다음을 수행합니다.
+   ```bash
+   ./packaging/publish-github-release.sh
+   ```
 
-1. `eruri` / `homebrew-eruri-downloader` GitHub repo 확인·생성
-2. Homebrew 소스 tarball 빌드
-3. `v<manifest.version>` GitHub Release 업로드
-4. tap repo의 `Formula/eruri-downloader.rb` 갱신·push (SSH: `git@github.com:djk0224/homebrew-eruri-downloader.git`)
+   작업 트리·main 동기화·태그 중복을 확인한 뒤 `v<version>` 태그를 push합니다.
+3. 태그 push로 `.github/workflows/release.yml`이 실행됩니다.
+   - 검사: gofmt/vet/크로스 빌드, JS 문법, 확장 ID 일치, 태그와 manifest 버전 일치
+   - macOS에서 Formula 실제 설치 + `brew test`
+   - GitHub Release 생성 (이미 있으면 실패 — 같은 버전 재업로드 금지)
+   - 업로드된 tarball의 sha256으로 tap `Formula/eruri-downloader.rb` 갱신·push
+4. Windows zip(ffmpeg 포함)은 CI 완료 후:
 
-태그로 CI 배포:
+   ```bash
+   ./packaging/publish-github-release.sh --windows-zip
+   ```
 
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-`.github/workflows/release.yml` 이 release asset을 올립니다. tap 자동 갱신은 로컬 `publish-github-release.sh` 또는 `publish-homebrew-tap.sh` 를 사용하세요.
+tap push에는 저장소 secret **`HOMEBREW_TAP_TOKEN`** 이 필요합니다
+(`homebrew-eruri-downloader` 저장소에 Contents 읽기/쓰기 권한이 있는 fine-grained token).
 
 ## 의존성
 
@@ -58,4 +71,4 @@ git push origin v0.1.0
 
 ## Windows
 
-`native/install-helper-windows.ps1` + `package-release.sh` zip을 사용하세요.
+릴리스의 `eruri-lecture-downloader-product.zip`을 받아 `install.bat`을 실행하세요.
