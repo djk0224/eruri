@@ -787,7 +787,10 @@ function normalizeUrl(url) {
 }
 
 function isSaved(url) {
-  return Boolean(view.savedIndex?.[normalizeUrl(url)]);
+  const entry = view.savedIndex?.[normalizeUrl(url)];
+  // Assignments saved before their attachments were count as not saved yet.
+  if (entry?.files?.some((path) => path.endsWith("(과제 설명).md"))) return false;
+  return Boolean(entry);
 }
 
 // The deepest folder all these paths share ("이루리/2026-2학기/운영체제/03주차").

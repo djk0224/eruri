@@ -86,3 +86,17 @@ test("index keys ignore &amp; and skipped or failed results are not recorded", a
   const index = await readSavedIndex();
   assert.deepEqual(Object.keys(index), ["https://eruri.kangwon.ac.kr/mod/vod/view.php?id=1&x=1"]);
 });
+
+test("an assignment saved before its attachments were is fetched again", async () => {
+  const assign = { type: "assign", url: "https://eruri.kangwon.ac.kr/mod/assign/view.php?id=151257", title: "과제 1.", targetFolder: vod.targetFolder };
+  const old = `${vod.targetFolder}/과제 (과제 설명).md`;
+  onDisk.add(old);
+  await recordSaved({ activity: assign, ok: true, files: [{ kind: "description", filename: old }] });
+  assert.equal(await isAlreadySaved(assign, await readSavedIndex()), false);
+
+  const note = `${vod.targetFolder}/과제 1/과제 설명.md`;
+  onDisk.add(note);
+  downloads.set(11, { id: 11, state: "complete", exists: true });
+  await recordSaved({ activity: assign, ok: true, files: [{ kind: "description", filename: note }, { kind: "attachment", filename: "x.hwp", downloadId: 11 }] });
+  assert.equal(await isAlreadySaved(assign, await readSavedIndex()), true);
+});
