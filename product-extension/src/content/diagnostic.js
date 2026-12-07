@@ -676,6 +676,11 @@
 
     if (fromHeading) return fromHeading;
 
+    // Eruri's assignment page has no heading; the breadcrumb ends with its name.
+    const crumbs = [...document.querySelectorAll(".breadcrumb li, ol.breadcrumb li")].map((node) => textOf(node));
+    const last = crumbs[crumbs.length - 1] || "";
+    if (crumbs.length > 2 && last && !/^\d{1,2}\s*주차$/.test(last)) return last;
+
     const fromTitle = document.title
       .replace(/\s*\|\s*강원대학교LXP\s*$/, "")
       .trim();

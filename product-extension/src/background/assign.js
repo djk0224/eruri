@@ -147,6 +147,8 @@ export async function downloadAssign(activity) {
       throw new Error("과제 설명 또는 제출 파일을 찾지 못했습니다.");
     }
 
+    // The name in the course list is the one the student picked it by.
+    if (activity.title) assignPage.title = activity.title;
     if (activity.week && !assignPage.weekLabel) {
       assignPage.weekLabel = `${String(activity.week).padStart(2, "0")}주차`;
     }

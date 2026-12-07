@@ -290,7 +290,9 @@ export function sanitizePathPart(value) {
     .replace(/[\\/:*?"<>|]+/g, "_")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 120) || "untitled";
+    .slice(0, 120)
+    // Windows drops a trailing dot or space from a folder name ("과제 1.").
+    .replace(/[.\s]+$/, "") || "untitled";
 }
 
 export function buildDownloadFilename(rawUrl, preferredName) {

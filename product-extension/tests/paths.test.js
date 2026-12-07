@@ -38,6 +38,7 @@ test("extractCourseName strips the LMS prefix, suffix and section after a colon"
 test("sanitizePathPart replaces characters that are invalid in file names", () => {
   assert.equal(sanitizePathPart('a/b\\c:d*e?f"g<h>i|j'), "a_b_c_d_e_f_g_h_i_j");
   assert.equal(sanitizePathPart("  여러   공백  "), "여러 공백");
+  assert.equal(sanitizePathPart("과제 1."), "과제 1");
   assert.equal(sanitizePathPart(""), "untitled");
   assert.equal(sanitizePathPart("x".repeat(200)).length, 120);
 });
