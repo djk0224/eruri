@@ -21,26 +21,24 @@
 
     if (message?.type !== "RUN_PAGE_DIAGNOSTIC") return false;
 
-    try {
-      const diagnostic = collectPageDiagnostic();
-      chrome.runtime.sendMessage({ type: "SAVE_DIAGNOSTIC", payload: diagnostic }, () => {
-        sendResponse({ ok: true, result: diagnostic });
-      });
-      return true;
-    } catch (error) {
-      sendResponse({ ok: false, error: error.message });
-      return false;
-    }
+    collectPageDiagnostic()
+      .then((diagnostic) => {
+        chrome.runtime.sendMessage({ type: "SAVE_DIAGNOSTIC", payload: diagnostic }, () => {
+          sendResponse({ ok: true, result: diagnostic });
+        });
+      })
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
   });
 
-  function collectPageDiagnostic() {
+  async function collectPageDiagnostic() {
     const links = collectLinks();
     const media = collectMediaElements();
     const scripts = collectScriptCandidates();
     const transcripts = collectTranscriptCandidates();
     // Only a course home's own weeks make a course list. Other pages (the main
     // dashboard's to-do list, for one) link activities of several courses at once.
-    const courseMap = isCourseHomePage() ? collectCourseMap(links) : null;
+    const courseMap = isCourseHomePage() ? await collectFullCourseMap() : null;
     const courses = collectEnrolledCourses();
     const quizReview = collectQuizReview();
     const quizPageContext = collectQuizPageContext();
@@ -74,6 +72,31 @@
         transcriptLike: findTranscriptLike([...links, ...scripts])
       }
     };
+  }
+
+  // The course home shows only this week and a to-do list of unfinished items;
+  // every week is on the "주차별 학습" view (mode=sections), read here without
+  // leaving the page. Falls back to what the current page shows.
+  async function collectFullCourseMap() {
+    const here = collectCourseMap(null, document);
+    const termStart = collectTermStart();
+    const url = new URL(location.href);
+    if (url.searchParams.get("mode") !== "sections") {
+      try {
+        const sectionsUrl = `${location.origin}/course/view.php?id=${url.searchParams.get("id")}&mode=sections`;
+        const response = await fetch(sectionsUrl, { credentials: "include" });
+        if (response.ok) {
+          const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+          const full = collectCourseMap(null, doc);
+          if (full?.activities?.length >= (here?.activities?.length || 0)) {
+            return { ...full, termStart, source: "sections" };
+          }
+        }
+      } catch {
+        /* keep what this page shows */
+      }
+    }
+    return here ? { ...here, termStart, source: "page" } : null;
   }
 
   function isCourseHomePage() {
@@ -180,12 +203,14 @@
 
   globalThis.__eruriTryAutoplay = autoPlayMedia;
 
-  function collectCourseMap(_links) {
-    const activities = collectCourseActivitiesFromDom();
+  function collectCourseMap(_links, root = document) {
+    const activities = collectCourseActivitiesFromDom(root);
 
+    // A link can appear twice (to-do list, notices); keep the copy that sits in a week.
     const byUrl = new Map();
     for (const activity of activities) {
-      if (!byUrl.has(activity.url)) byUrl.set(activity.url, activity);
+      const known = byUrl.get(activity.url);
+      if (!known || (!known.week && activity.week)) byUrl.set(activity.url, activity);
     }
 
     const uniqueActivities = fillMissingWeeksFromNeighbors(Array.from(byUrl.values()));
@@ -205,8 +230,7 @@
         others: uniqueActivities.filter((item) => item.type === "other").length
       },
       weeks,
-      activities: uniqueActivities,
-      termStart: collectTermStart()
+      activities: uniqueActivities
     };
   }
 
@@ -251,8 +275,8 @@
     return "other";
   }
 
-  function collectCourseActivitiesFromDom() {
-    return Array.from(document.querySelectorAll("a[href]"))
+  function collectCourseActivitiesFromDom(root = document) {
+    return Array.from(root.querySelectorAll("a[href]"))
       .map((node) => {
         const url = absoluteUrl(node.getAttribute("href"));
         if (!url || !isCourseActivityUrl(url)) return null;
