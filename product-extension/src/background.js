@@ -37,7 +37,7 @@ chrome.webRequest.onCompleted.addListener(
     if (details.tabId < 0 || !details.url) return;
 
     const kind = classifyResource(details.url);
-    if (!kind) return;
+    if (!kind || kind === "segment") return;
     if (!(await shouldCaptureRequest(details))) return;
 
     const record = {

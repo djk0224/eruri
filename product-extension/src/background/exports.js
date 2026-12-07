@@ -1,6 +1,6 @@
 // One-off JSON/markdown exports triggered from the popup.
 
-import { isKoreanSubtitleUrl } from "./lib/classify.js";
+import { isKoreanSubtitleUrl, isMediaSegmentUrl } from "./lib/classify.js";
 import {
   enrichPlannedActivity,
   sanitizeFilename,
@@ -48,11 +48,15 @@ export async function exportDownloadPlan() {
     "capturedRequests",
     "lastDiagnostic"
   ]);
-  const videoUrls = unique(capturedRequests.filter((item) => item.kind === "video").map((item) => item.url));
+  // Segments are no longer captured; the filter drops ones stored by older versions.
+  const videoUrls = unique(
+    capturedRequests
+      .filter((item) => item.kind === "video" && !isMediaSegmentUrl(item.url))
+      .map((item) => item.url)
+  );
   const subtitleUrls = unique(capturedRequests.filter((item) => item.kind === "subtitle").map((item) => item.url));
   const hlsUrls = videoUrls.filter((url) => url.includes(".m3u8"));
-  const segmentUrls = videoUrls.filter((url) => /\.ts(?:$|\?)/i.test(url));
-  const directVideoUrls = videoUrls.filter((url) => !url.includes(".m3u8") && !/\.ts(?:$|\?)/i.test(url));
+  const directVideoUrls = videoUrls.filter((url) => !url.includes(".m3u8"));
   const koreanSubtitleUrls = subtitleUrls.filter((url) => isKoreanSubtitleUrl(url));
 
   const lines = [
@@ -77,10 +81,6 @@ export async function exportDownloadPlan() {
     "## Other Subtitles",
     "",
     ...formatUrlList(subtitleUrls.filter((url) => !koreanSubtitleUrls.includes(url))),
-    "",
-    "## Segment Samples",
-    "",
-    ...formatUrlList(segmentUrls.slice(0, 10)),
     "",
     "## ffmpeg Examples",
     "",
