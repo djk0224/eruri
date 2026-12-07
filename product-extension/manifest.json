@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Eruri Lecture Downloader",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Download selected Eruri lecture videos, subtitles, transcripts, and materials by week.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu8II/Bo81G5c3dUtpL2jI5nqh7EtdTWdo5hIEbKsj1mtBkthzK5/9Gmh/euQTBFsVb+RfjTkfXZGpBOHnA2I0amk1jciDIvXDY4wur7A9qVxKrvusFIb5k8dlBIda/SsM3/fbT9VTwTTdPo51AsMAZV5yHNrXbGDtOV23lIVQeZl9M7itI0Ri2HWLGDbOwrLsKSGZw2TlFyFuvEaz5xIIuLtu+OfiHBNJKusSFV6w7aEqpkuw4HhvQrYkBWAQZZ5cDFPY/LekMwcXZW4a83tNBYJwwFG5ypJqiqg7PURmE3mUY5CrkWZ4XX94WqXPBku3C5pVuAJWmtRxUklD60tTQIDAQAB",
   "permissions": [
