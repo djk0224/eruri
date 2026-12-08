@@ -20,8 +20,29 @@ PACKAGING_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PRODUCT_ROOT="$(cd "$PACKAGING_DIR/.." && pwd)"
 MANIFEST_PATH="$PRODUCT_ROOT/manifest.json"
 
+# A Python 3 that actually runs. On Windows `python3` is often the Microsoft Store
+# stub, which prints "Python" and exits instead of running anything.
+find_python() {
+  local candidate
+  for candidate in python3 python "py -3"; do
+    if $candidate -c 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  echo "Python 3 not found. Install it (https://www.python.org/downloads/) or put it on PATH." >&2
+  return 1
+}
+PYTHON="${PYTHON:-$(find_python)}"
+
+# Windows Python ends lines with \r\n; strip \r so it never ends up in a tag name.
+run_python() {
+  # shellcheck disable=SC2086  # PYTHON may be "py -3"
+  $PYTHON "$@" | tr -d '\r'
+}
+
 product_version() {
-  python3 - "$MANIFEST_PATH" <<'PY'
+  run_python - "$MANIFEST_PATH" <<'PY'
 import json, pathlib, sys
 manifest = pathlib.Path(sys.argv[1])
 print(json.loads(manifest.read_text(encoding="utf-8"))["version"])

@@ -20,7 +20,7 @@ SHA256="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
 HOMEPAGE="https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}"
 
 export VERSION URL SHA256 HOMEPAGE FORMULA
-python3 <<'PY'
+run_python <<'PY'
 from pathlib import Path
 import os
 import re

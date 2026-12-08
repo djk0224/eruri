@@ -47,7 +47,7 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   exit 1
 fi
 
-python3 "$ROOT_DIR/scripts/check-extension-id.py"
+run_python "$ROOT_DIR/scripts/check-extension-id.py"
 
 git tag -a "$TAG" -m "Eruri Lecture Downloader $(product_version)"
 git push origin "$TAG"
