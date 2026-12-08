@@ -5,7 +5,7 @@
     "license": "Unknown",
     "depends": "ffmpeg",
     "url": "https://github.com/djk0224/eruri/releases/download/v0.3.1/eruri-downloader-windows.zip",
-    "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hash": "41a709a229edbf6a1c54a5780a6d0eb4f9c6c8da91ef99df16ba5bc76d4dd618",
     "extract_to": "extension",
     "post_install": [
         "$ffmpeg = Join-Path (Split-Path (Split-Path $dir)) 'ffmpeg\\current\\bin\\ffmpeg.exe'",
