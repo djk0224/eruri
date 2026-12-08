@@ -5,7 +5,7 @@
 ## 설치
 
 ```bash
-brew tap djk0224/eruri-downloader https://github.com/djk0224/homebrew-eruri-downloader
+brew tap djk0224/eruri-downloader
 brew trust djk0224/eruri-downloader   # Homebrew 5+ 에서 요청 시
 brew install eruri-downloader
 ```
@@ -51,13 +51,10 @@ brew update && brew upgrade eruri-downloader
 3. 태그 push로 `.github/workflows/release.yml`이 실행됩니다.
    - 검사: gofmt/vet/크로스 빌드, JS 문법, 확장 ID 일치, 태그와 manifest 버전 일치
    - macOS에서 Formula 실제 설치 + `brew test`
-   - GitHub Release 생성 (이미 있으면 실패 — 같은 버전 재업로드 금지)
+   - Windows에서 Scoop으로 Windows zip 실제 설치·helper 통신·삭제 확인
+   - GitHub Release 생성: 소스 tarball + `eruri-downloader-windows.zip` (이미 있으면 실패 — 같은 버전 재업로드 금지)
    - 업로드된 tarball의 sha256으로 tap `Formula/eruri-downloader.rb` 갱신·push
-4. Windows zip(ffmpeg 포함)은 CI 완료 후:
-
-   ```bash
-   ./packaging/publish-github-release.sh --windows-zip
-   ```
+   - 업로드된 zip의 sha256으로 Scoop 버킷 `bucket/eruri-downloader.json` 갱신·push
 
 tap push에는 저장소 secret **`HOMEBREW_TAP_TOKEN`** 이 필요합니다
 (`homebrew-eruri-downloader` 저장소에 Contents 읽기/쓰기 권한이 있는 fine-grained token).
@@ -71,4 +68,4 @@ tap push에는 저장소 secret **`HOMEBREW_TAP_TOKEN`** 이 필요합니다
 
 ## Windows
 
-릴리스의 `eruri-lecture-downloader-product.zip`을 받아 `install.bat`을 실행하세요.
+Windows는 Scoop 버킷(이 저장소의 `bucket/`)이나 릴리스의 `eruri-downloader-windows.zip`으로 설치합니다. [`INSTALL-WINDOWS.md`](../../INSTALL-WINDOWS.md)를 보세요.

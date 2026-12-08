@@ -1,0 +1,31 @@
+{
+    "version": "0.3.1",
+    "description": "Chrome extension and native helper that download Eruri (Kangwon National University LMS) lectures, Korean subtitles and materials by week.",
+    "homepage": "https://github.com/djk0224/eruri",
+    "license": "Unknown",
+    "depends": "ffmpeg",
+    "url": "https://github.com/djk0224/eruri/releases/download/v0.3.1/eruri-downloader-windows.zip",
+    "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extract_to": "extension",
+    "post_install": [
+        "$ffmpeg = Join-Path (Split-Path (Split-Path $dir)) 'ffmpeg\\current\\bin\\ffmpeg.exe'",
+        "if (!(Test-Path $ffmpeg)) { $ffmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source }",
+        "& \"$dir\\extension\\native\\install-helper-windows.ps1\" -FfmpegPath $ffmpeg -NoWinget"
+    ],
+    "uninstaller": {
+        "script": [
+            "$uninstall = \"$dir\\extension\\native\\uninstall-helper-windows.ps1\"",
+            "if (Test-Path $uninstall) { & $uninstall }"
+        ]
+    },
+    "notes": [
+        "Load the extension in Chrome once (it keeps working after 'scoop update'):",
+        "  chrome://extensions > Developer mode > Load unpacked > $dir\\extension",
+        "After 'scoop update', press the reload button of the extension in chrome://extensions.",
+        "Quit Chrome completely before 'scoop update' or 'scoop uninstall'."
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "url": "https://github.com/djk0224/eruri/releases/download/v$version/eruri-downloader-windows.zip"
+    }
+}
