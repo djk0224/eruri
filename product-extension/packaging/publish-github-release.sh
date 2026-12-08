@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Starts a release. Publishing itself happens in .github/workflows/release.yml:
-# pushing the v<version> tag runs the checks, the macOS formula test, creates the
-# GitHub Release and updates the Homebrew tap.
+# pushing the v<version> tag runs the checks, the macOS formula test and the Windows
+# Scoop install test, creates the GitHub Release (source tarball + Windows zip) and
+# updates the Homebrew tap and the Scoop bucket.
 #
 #   ./packaging/publish-github-release.sh                 # tag and push
-#   ./packaging/publish-github-release.sh --windows-zip   # after CI: attach the Windows zip
 set -euo pipefail
 
 PACKAGING_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -16,19 +16,6 @@ source "$PACKAGING_DIR/github-config.sh"
 
 TAG="$(release_tag)"
 REPO="${GITHUB_OWNER}/${GITHUB_REPO}"
-
-if [ "${1:-}" = "--windows-zip" ]; then
-  # The zip bundles ffmpeg binaries that are not in git (see scripts/bundle-ffmpeg.sh),
-  # so it is built on a maintainer machine and attached to the release CI created.
-  if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-    echo "Release $TAG does not exist yet. Push the tag and wait for CI first." >&2
-    exit 1
-  fi
-  "$ROOT_DIR/package-release.sh"
-  gh release upload "$TAG" --repo "$REPO" "$REPO_ROOT/eruri-lecture-downloader-product.zip"
-  echo "Attached Windows zip to $TAG."
-  exit 0
-fi
 
 if [ -n "${1:-}" ]; then
   echo "Unknown option: $1" >&2
@@ -66,7 +53,6 @@ git tag -a "$TAG" -m "Eruri Lecture Downloader $(product_version)"
 git push origin "$TAG"
 
 echo
-echo "Pushed $TAG. CI now tests the formula, creates the release and updates the tap:"
+echo "Pushed $TAG. CI now tests Homebrew and Scoop installs, creates the release"
+echo "(with the Windows zip) and updates the Homebrew tap and the Scoop bucket:"
 echo "  https://github.com/${REPO}/actions"
-echo "When it finishes, attach the Windows zip with:"
-echo "  ./packaging/publish-github-release.sh --windows-zip"

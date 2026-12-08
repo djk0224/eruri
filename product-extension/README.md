@@ -13,7 +13,9 @@
 - 영상(자막 트랙 포함), 자막 텍스트, 학습자료를 `이루리/학기/강좌/주차` 한 폴더에 저장
 - 이미 받은 항목은 표시되고, 다시 받을 때 건너뜀
 
-## Chrome에 설치
+설치 방법은 저장소 루트의 [README](../README.md#설치)에 사용자용으로 정리되어 있습니다. 이 문서는 개발·유지보수용 세부 내용입니다.
+
+## Chrome에 설치 (저장소에서 직접)
 
 1. Chrome에서 `chrome://extensions` 를 엽니다.
 2. **개발자 모드**를 켭니다.
@@ -29,7 +31,7 @@
 ### macOS (Homebrew, 권장)
 
 ```bash
-brew tap djk0224/eruri-downloader https://github.com/djk0224/homebrew-eruri-downloader
+brew tap djk0224/eruri-downloader
 brew trust djk0224/eruri-downloader   # Homebrew 5+ 에서 요청 시
 brew install eruri-downloader
 ```
@@ -44,15 +46,30 @@ brew install eruri-downloader
 ./packaging/publish-github-release.sh
 ```
 
-이 스크립트는 확인 후 `v<version>` 태그만 push하고, 나머지(Formula 설치 테스트, Release 생성, tap 갱신)는 CI(`.github/workflows/release.yml`)가 합니다. 자세한 절차는 [`packaging/homebrew-tap/README.md`](packaging/homebrew-tap/README.md)를 보세요.
+이 스크립트는 확인 후 `v<version>` 태그만 push합니다. 나머지는 CI(`.github/workflows/release.yml`)가 합니다.
 
-### Windows (GitHub Release zip, 권장)
+| CI 작업 | 하는 일 |
+|---|---|
+| `check` | Go·JS 테스트, 확장 ID·버전 확인, **Windows zip 빌드**(`packaging/windows/build-windows-zip.sh`) |
+| `formula` | macOS에서 Formula 실제 설치 + `brew test` |
+| `scoop` | Windows에서 Scoop으로 zip 실제 설치 → helper에 native message 전송 → 삭제 후 흔적 확인 |
+| `release` | GitHub Release 생성 (소스 tarball + `eruri-downloader-windows.zip`) |
+| `tap` | 업로드된 tarball의 sha256으로 Homebrew tap 갱신 (secret `HOMEBREW_TAP_TOKEN` 필요) |
+| `scoop-bucket` | 업로드된 zip의 sha256으로 `bucket/eruri-downloader.json` 갱신 후 main에 push (기본 토큰으로 충분) |
 
-1. [GitHub Releases](https://github.com/djk0224/eruri/releases/latest)에서 `eruri-lecture-downloader-product.zip` 다운로드
-2. 압축 해제 → `chrome://extensions` 에서 **압축을 푼 폴더** Load unpacked
-3. **`install.bat`** 실행 (Extension ID 입력 불필요)
+자세한 절차는 [`packaging/homebrew-tap/README.md`](packaging/homebrew-tap/README.md)를 보세요.
 
-자세한 절차·문제 해결: [`INSTALL-WINDOWS.md`](INSTALL-WINDOWS.md)
+### Windows (Scoop 권장, zip 가능)
+
+```powershell
+scoop install git
+scoop bucket add eruri https://github.com/djk0224/eruri
+scoop install eruri/eruri-downloader
+```
+
+설치 후 `$(scoop prefix eruri-downloader)\extension` 을 Load unpacked 합니다. Scoop 없이 설치하려면 릴리스의 `eruri-downloader-windows.zip` 을 풀고 `install.bat` 을 실행합니다.
+
+자세한 절차·업데이트·삭제·문제 해결: [`INSTALL-WINDOWS.md`](INSTALL-WINDOWS.md)
 
 ### 수동 / zip 배포 경로 (개발·macOS zip)
 
@@ -84,18 +101,18 @@ Native manifest:      macOS  → ~/Library/Application Support/Google/Chrome/Nat
 
 확장은 Native Messaging helper를 통해 HLS `.m3u8` 강의를 `.mp4`로 병합하고 한국어 자막 트랙을 넣습니다.
 
-제품 helper는 Go 바이너리이며, helper 옆의 번들 `ffmpeg`를 우선 사용하고 없으면 `PATH`의 `ffmpeg`를 사용합니다.
+제품 helper는 Go 바이너리입니다. ffmpeg는 launcher(`eruri-downloader-helper.cmd`)의 `ERURI_FFMPEG_PATH` → helper 옆 `ffmpeg` → `PATH` 순서로 찾습니다.
 
-배포 패키지에 포함되어야 하는 파일:
+| 배포 경로 | ffmpeg |
+|---|---|
+| Homebrew | Formula 의존성 (`brew` 의 ffmpeg) |
+| Scoop | 매니페스트 의존성 (`scoop\apps\ffmpeg\current\bin\ffmpeg.exe`) |
+| Windows zip | 묶지 않음. `install.bat` 이 PATH → winget 순으로 찾고, 없으면 `winget install Gyan.FFmpeg` |
 
-```text
-product-extension/
-├─ dist/helper/macos-arm64/eruri-downloader-helper
-├─ dist/helper/macos-arm64/ffmpeg
-├─ dist/helper/macos-x64/eruri-downloader-helper
-├─ dist/helper/macos-x64/ffmpeg
-├─ dist/helper/windows-x64/eruri-downloader-helper.exe
-└─ dist/helper/windows-x64/ffmpeg.exe
+Windows zip 직접 만들기 (Go, zip 필요):
+
+```bash
+./packaging/windows/build-windows-zip.sh   # → packaging/windows/out/eruri-downloader-windows.zip
 ```
 
 Go helper만 빌드:
@@ -104,16 +121,7 @@ Go helper만 빌드:
 ./helper-go/build.sh
 ```
 
-`build.sh` 만으로는 **릴리스가 완성되지 않습니다.** ffmpeg를 `dist/helper/<platform>/` 에 넣은 뒤 zip을 만들어야 합니다.
-
-배포 zip 생성:
-
-```bash
-./scripts/bundle-ffmpeg.sh --help
-./package-release.sh
-```
-
-zip에 `dist/helper/windows-x64/ffmpeg.exe` 가 없으면 Windows native 설치가 실패합니다.
+`package-release.sh` / `scripts/bundle-ffmpeg.sh` 는 ffmpeg를 묶던 예전 통합 zip용이며 릴리스에는 쓰지 않습니다.
 
 ### macOS
 
@@ -129,7 +137,7 @@ zip에 `dist/helper/windows-x64/ffmpeg.exe` 가 없으면 Windows native 설치�
 
 ### Windows
 
-**배포 zip 사용자:** [`INSTALL-WINDOWS.md`](INSTALL-WINDOWS.md) — `install.bat` 실행.
+**Scoop·zip 사용자:** [`INSTALL-WINDOWS.md`](INSTALL-WINDOWS.md)
 
 **수동 (PowerShell):**
 
@@ -149,8 +157,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```text
 EruriDownloader\
 ├─ eruri-downloader-helper.exe
-├─ eruri-downloader-helper.cmd   ← Chrome이 실행하는 진입점
-├─ ffmpeg.exe
+├─ eruri-downloader-helper.cmd   ← Chrome이 실행하는 진입점 (ffmpeg 경로 포함)
 └─ com.eruri.downloader.json
 ```
 
@@ -158,16 +165,9 @@ EruriDownloader\
 
 **`Native host disconnected` / 다운로드 즉시 실패**
 
-1. 배포 파일 확인:
+1. `.\native\verify-install-windows.ps1` 로 `[FAIL]` 줄을 확인합니다.
 
-```powershell
-Test-Path .\dist\helper\windows-x64\ffmpeg.exe
-Test-Path .\dist\helper\windows-x64\eruri-downloader-helper.exe
-```
-
-둘 다 `True` 여야 합니다.
-
-2. native helper 재설치:
+2. native helper 재설치 (Scoop이면 `scoop uninstall eruri-downloader` → `scoop install eruri/eruri-downloader`):
 
 ```powershell
 .\native\install-helper-windows.ps1

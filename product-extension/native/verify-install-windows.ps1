@@ -43,12 +43,20 @@ Write-Host "== Native host install =="
 Write-Check (Test-Path $HelperInstalled) "installed helper: $HelperInstalled"
 Write-Check (Test-Path $LauncherInstalled) "installed launcher: $LauncherInstalled"
 
-if (Test-Path $FfmpegInstalled) {
+# The launcher names the ffmpeg the helper runs (bundled, Scoop, winget or PATH).
+$launcherFfmpeg = $null
+if (Test-Path $LauncherInstalled) {
+  $line = Select-String -Path $LauncherInstalled -Pattern 'ERURI_FFMPEG_PATH=([^"]+)' | Select-Object -First 1
+  if ($line) { $launcherFfmpeg = $line.Matches[0].Groups[1].Value }
+}
+if ($launcherFfmpeg) {
+  Write-Check (Test-Path $launcherFfmpeg) "ffmpeg: $launcherFfmpeg"
+} elseif (Test-Path $FfmpegInstalled) {
   Write-Host "[OK] installed bundled ffmpeg: $FfmpegInstalled"
 } else {
   try {
     $pathFfmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source
-    Write-Host "[WARN] bundled ffmpeg missing, PATH ffmpeg available: $pathFfmpeg"
+    Write-Host "[WARN] launcher names no ffmpeg, PATH ffmpeg available: $pathFfmpeg"
   } catch {
     Write-Check $false "ffmpeg missing in install folder and not on PATH"
   }

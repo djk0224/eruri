@@ -1,8 +1,9 @@
 name: CI and release
 
-# Every push and pull request runs the checks and a real Homebrew install of the
-# formula. A v* tag additionally publishes: GitHub Release first, then the tap
-# formula, whose sha256 is taken from the asset that was actually uploaded.
+# Every push and pull request runs the checks, a real Homebrew install of the
+# formula and a real Scoop install of the Windows zip. A v* tag additionally
+# publishes: GitHub Release first (source tarball + Windows zip), then the Homebrew
+# tap and the Scoop bucket, whose sha256 are taken from the assets actually uploaded.
 
 on:
   push:
@@ -61,7 +62,8 @@ jobs:
       - name: Shell script syntax
         run: |
           for script in product-extension/packaging/*.sh product-extension/packaging/homebrew-tap/*.sh \
-            product-extension/packaging/homebrew-tap/bin/* product-extension/native/*.sh; do
+            product-extension/packaging/homebrew-tap/bin/* product-extension/packaging/windows/*.sh \
+            product-extension/native/*.sh; do
             bash -n "$script"
           done
 
@@ -73,6 +75,102 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match manifest.json version ${version}" >&2
             exit 1
           fi
+
+      - name: Build Windows zip
+        run: product-extension/packaging/windows/build-windows-zip.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: product-extension/packaging/windows/out/eruri-downloader-windows.zip
+          if-no-files-found: error
+
+  # Installs the Windows zip with Scoop exactly as a user would (bucket manifest,
+  # ffmpeg dependency, post_install), talks to the helper over native messaging,
+  # then uninstalls and checks that nothing is left behind.
+  scoop:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-zip
+          path: zip
+
+      - name: Install Scoop
+        shell: pwsh
+        run: |
+          Invoke-RestMethod -Uri https://get.scoop.sh -OutFile install-scoop.ps1
+          .\install-scoop.ps1 -RunAsAdmin
+          "$env:USERPROFILE\scoop\shims" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Scoop install from the bucket manifest
+        shell: pwsh
+        run: |
+          $version = (Get-Content product-extension/manifest.json -Raw | ConvertFrom-Json).version
+          python product-extension/packaging/scoop/update-manifest.py $version zip/eruri-downloader-windows.zip `
+            --url http://127.0.0.1:8765/eruri-downloader-windows.zip --out "$env:RUNNER_TEMP\eruri-downloader.json"
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'zip' -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            scoop install "$env:RUNNER_TEMP\eruri-downloader.json"
+            if ($LASTEXITCODE) { throw "scoop install failed ($LASTEXITCODE)" }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
+
+      - name: Check the install and talk to the helper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ext = Join-Path (scoop prefix eruri-downloader) 'extension'
+          if (!(Test-Path "$ext\manifest.json")) { throw "extension folder missing: $ext" }
+          & "$ext\native\verify-install-windows.ps1"
+          if ($LASTEXITCODE) { throw "verify failed" }
+
+          $launcher = "$env:LOCALAPPDATA\EruriDownloader\eruri-downloader-helper.cmd"
+          $ffmpeg = ((Get-Content $launcher | Select-String 'ERURI_FFMPEG_PATH=([^"]+)').Matches[0].Groups[1].Value)
+          if ($ffmpeg -notlike '*\scoop\apps\ffmpeg\current\*') { throw "launcher does not use Scoop's ffmpeg: $ffmpeg" }
+          & $ffmpeg -version | Select-Object -First 1
+
+          # One native message, framed the way Chrome sends it: 4-byte length + JSON.
+          $body = [Text.Encoding]::UTF8.GetBytes('{"type":"STAT","paths":["eruri-ci-check/none.mp4"]}')
+          $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/c `"$launcher`""
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $proc = [Diagnostics.Process]::Start($psi)
+          $stdin = $proc.StandardInput.BaseStream
+          $stdin.Write([BitConverter]::GetBytes([int]$body.Length), 0, 4)
+          $stdin.Write($body, 0, $body.Length)
+          $stdin.Flush()
+          $out = $proc.StandardOutput.BaseStream
+          $len = New-Object byte[] 4
+          if ($out.Read($len, 0, 4) -ne 4) { throw "no reply from the helper" }
+          $reply = New-Object byte[] ([BitConverter]::ToInt32($len, 0))
+          $read = 0
+          while ($read -lt $reply.Length) { $read += $out.Read($reply, $read, $reply.Length - $read) }
+          $stdin.Close()
+          $proc.WaitForExit(10000) | Out-Null
+          $text = [Text.Encoding]::UTF8.GetString($reply)
+          Write-Host "helper replied: $text"
+          $json = $text | ConvertFrom-Json
+          if (!$json.ok -or $json.exists.'eruri-ci-check/none.mp4' -ne $false) { throw "unexpected helper reply" }
+
+      - name: Scoop uninstall removes the helper
+        shell: pwsh
+        run: |
+          scoop uninstall eruri-downloader
+          if ($LASTEXITCODE) { throw "scoop uninstall failed" }
+          $left = @(
+            'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.eruri.downloader',
+            "$env:LOCALAPPDATA\EruriDownloader\eruri-downloader-helper.exe",
+            "$env:LOCALAPPDATA\EruriDownloader\eruri-downloader-helper.cmd"
+          ) | Where-Object { Test-Path $_ }
+          if ($left) { throw "left behind: $($left -join ', ')" }
+          Write-Host "Uninstall clean."
 
   formula:
     runs-on: macos-latest
@@ -87,15 +185,22 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, formula]
+    needs: [check, formula, scoop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: product-extension/helper-go/go.mod
+
       - name: Build source tarball
         run: product-extension/packaging/homebrew-tap/create-source-tarball.sh
+
+      - name: Build Windows zip
+        run: product-extension/packaging/windows/build-windows-zip.sh
 
       # `gh release create` fails if the release already exists. That is deliberate:
       # replacing the asset of a published version breaks the checksum for anyone
@@ -106,6 +211,7 @@ jobs:
         run: |
           gh release create "${GITHUB_REF_NAME}" \
             product-extension/packaging/homebrew-tap/sources/*.tar.gz \
+            product-extension/packaging/windows/out/eruri-downloader-windows.zip \
             --verify-tag \
             --title "Eruri Lecture Downloader ${GITHUB_REF_NAME#v}" \
             --generate-notes
@@ -141,3 +247,33 @@ jobs:
         run: |
           product-extension/packaging/homebrew-tap/update-formula-release.sh
           product-extension/packaging/publish-homebrew-tap.sh
+
+  # The Scoop bucket is this repository's bucket/ folder, so the built-in token is
+  # enough: no extra secret, unlike the Homebrew tap.
+  scoop-bucket:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download the published Windows zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${GITHUB_REF_NAME}" --pattern 'eruri-downloader-windows.zip' --dir "$RUNNER_TEMP"
+
+      - name: Update bucket/eruri-downloader.json and push
+        run: |
+          python3 product-extension/packaging/scoop/update-manifest.py "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/eruri-downloader-windows.zip"
+          if git diff --quiet; then
+            echo "Bucket already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Scoop: eruri-downloader ${GITHUB_REF_NAME#v}"
+          git pull --rebase origin main
+          git push origin HEAD:main
