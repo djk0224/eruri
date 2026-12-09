@@ -91,6 +91,29 @@ test("ubfile module URLs map to the csmsdoc viewer", () => {
     "https://eruri.kangwon.ac.kr/local/csmsdoc/?id=12345&tp=m&pg=ubfile"
   );
   assert.equal(extractUbfileModuleId("https://eruri.kangwon.ac.kr/mod/vod/view.php?id=1"), "");
+  assert.equal(
+    buildCsmsdocOpenUrlFromUbfileUrl("https://lms.gwlrs.ac.kr/mod/ubfile/view.php?id=77"),
+    "https://lms.gwlrs.ac.kr/local/csmsdoc/?id=77&tp=m&pg=ubfile"
+  );
+});
+
+test("each site saves under its own folder in Downloads", () => {
+  assert.equal(buildCourseRoot("운영체제", "2026-2학기", "https://lms.gwlrs.ac.kr/course/view.php?id=3"), "강원LRS공유대학/2026-2학기/운영체제");
+  assert.equal(buildCourseRoot("운영체제", "2026-2학기", "https://eruri.kangwon.ac.kr/course/view.php?id=3"), "이루리/2026-2학기/운영체제");
+  assert.equal(
+    courseRootForDiagnostic({
+      url: "https://lms.gwlrs.ac.kr/course/view.php?id=3",
+      title: "강좌: 데이터 분석 | 강원LRS공유대학 학습관리시스템(LMS)",
+      courseMap: { termLabel: "2026-2학기" }
+    }),
+    "강원LRS공유대학/2026-2학기/데이터 분석"
+  );
+  const planned = enrichPlannedActivity(
+    { url: "https://lms.gwlrs.ac.kr/mod/vod/view.php?id=9", title: "1강", week: 1 },
+    "강좌: 데이터 분석 | 강원LRS공유대학",
+    { termLabel: "2026-2학기" }
+  );
+  assert.equal(planned.targetFolder, "강원LRS공유대학/2026-2학기/데이터 분석/01주차");
 });
 
 test("Content-Disposition parsing handles RFC 5987 and plain filenames", () => {

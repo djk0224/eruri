@@ -106,7 +106,7 @@ export function shouldAcceptPendingMaterialDownload(item, pending) {
   if (typeof pending.tabId === "number" && pending.tabId >= 0 && item.tabId === pending.tabId) return true;
   if (pending.acceptedId !== null) return pending.acceptedId === item.id;
 
-  return /eruri\.kangwon\.ac\.kr/.test(url);
+  return /eruri\.kangwon\.ac\.kr|lms\.gwlrs\.ac\.kr/.test(url);
 }
 
 export function disarmMaterialDownloadInterceptState() {

@@ -1,5 +1,6 @@
 // Native messaging with the Go helper (ffmpeg HLS downloads, text writes).
 
+import { siteHomeFor } from "../sites.js";
 import { parseDurationSeconds } from "./lib/text.js";
 import {
   DownloadCancelledError,
@@ -68,7 +69,7 @@ export async function downloadHlsWithNativeHelper(activity, hlsUrl, subtitleUrl)
       outputPath,
       durationSeconds: parseDurationSeconds(activity.duration),
       headers: {
-        Referer: "https://eruri.kangwon.ac.kr/"
+        Referer: siteHomeFor(activity.url)
       }
     });
   });

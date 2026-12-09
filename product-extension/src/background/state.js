@@ -1,6 +1,6 @@
 // Run state, cancellation, progress, and serialized chrome.storage access.
 
-import { isCourseHomeDiagnostic, pickKoreanSubtitleUrl, isEruriRelated } from "./lib/classify.js";
+import { isCourseHomeDiagnostic, pickKoreanSubtitleUrl, isSiteRelated } from "./lib/classify.js";
 import { inferCourseNameFromLinks, extractCourseName, sanitizePathPart, buildCourseRoot, resolveTermLabel, courseRootForDiagnostic } from "./lib/paths.js";
 import {
   materialDownloadListenerBridge,
@@ -168,11 +168,11 @@ export async function resolveCourseTermLabel(diagnostic = null) {
   });
 }
 
-// "이루리/<term>/<course>": the folder every file of one course is saved under.
+// "<site>/<term>/<course>": the folder every file of one course is saved under.
 export async function resolveCourseRoot({ preferredRoot = null, ...options } = {}) {
   if (preferredRoot) return preferredRoot;
   const courseName = await resolveCourseFolderName(options);
-  return buildCourseRoot(courseName, await resolveCourseTermLabel(options.diagnostic));
+  return buildCourseRoot(courseName, await resolveCourseTermLabel(options.diagnostic), options.diagnostic?.url);
 }
 
 export async function updateActivityProgress(activity, { label, percent, indeterminate = false, stage = "", seconds = 0, speed = "" }) {
@@ -231,7 +231,7 @@ export async function readCapturedStreamUrls(tabId) {
 export async function shouldCaptureRequest(details) {
   const { watchedTabIds = [] } = await chrome.storage.local.get("watchedTabIds");
   if (watchedTabIds.includes(details.tabId)) return true;
-  return isEruriRelated(details);
+  return isSiteRelated(details);
 }
 
 export async function rememberWatchedTab(tabId) {

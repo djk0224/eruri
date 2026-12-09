@@ -2,6 +2,11 @@
   if (globalThis.__eruriDiagnosticLoaded) return;
   globalThis.__eruriDiagnosticLoaded = true;
 
+  // " | 강원대학교LXP" (Eruri) or " | 강원LRS공유대학 …" after a page's name; same as src/sites.js.
+  const SITE_TITLE_SUFFIX = /\s*\|\s*(?:강원대학교\s*LXP|강원\s*LRS[^|]*)\s*$/;
+  // A title that is only the site's name (every LRS page).
+  const SITE_ONLY_TITLE = /^\s*(?:강원대학교\s*LXP|강원\s*LRS[^|]*)\s*$/;
+
   const VIDEO_EXTENSIONS = [".mp4", ".m4v", ".webm", ".mov", ".m3u8", ".mpd"];
   const SUBTITLE_EXTENSIONS = [".vtt", ".srt", ".smi", ".ttml", ".dfxp"];
   const TRANSCRIPT_HINTS = ["caption", "subtitle", "transcript", "typescript", "자막", "대본"];
@@ -58,7 +63,7 @@
 
     return {
       url: location.href,
-      title: document.title,
+      title: isCourseHomePage() ? courseTitleOf(document) : document.title,
       capturedAt: new Date().toISOString(),
       page: {
         h1: textOf(document.querySelector("h1")),
@@ -124,12 +129,34 @@
     if (!courseMap) throw new Error("이 강좌에서 받을 항목을 찾지 못했어요.");
     return {
       url: `${location.origin}/course/view.php?id=${id}`,
-      title: doc.title || course.title || "",
+      title: courseTitleOf(doc, course.title),
       capturedAt: new Date().toISOString(),
       links: [],
       readFrom: location.href,
       courseMap: { ...courseMap, termLabel: course.term || "", source: "sections-remote" }
     };
+  }
+
+  // "강좌: 운영체제 | 강원대학교LXP" on Eruri. Every LRS page has the same title
+  // ("강원LRS공유대학 학습관리시스템(LMS)"), so there the name comes from the page
+  // itself, or from the main page's course card (fallback).
+  function courseTitleOf(doc, fallback = "") {
+    const title = String(doc.title || "").trim();
+    if (title && title.replace(SITE_TITLE_SUFFIX, "").trim() && !SITE_ONLY_TITLE.test(title)) return title;
+    const name = courseNameFromPage(doc) || String(fallback || "").trim();
+    return name ? `강좌: ${name}` : title;
+  }
+
+  function courseNameFromPage(doc) {
+    for (const node of doc.querySelectorAll('.breadcrumb a[href*="/course/view.php"], ol.breadcrumb a[href*="/course/view.php"]')) {
+      const text = textOf(node);
+      if (text && !/^\d{1,2}\s*주차/.test(text)) return text;
+    }
+    for (const selector of [".coursename", ".course-title", ".course-name", ".page-header-headings h1", "#page-header h1"]) {
+      const text = textOf(doc.querySelector(selector));
+      if (text && !SITE_ONLY_TITLE.test(text)) return text;
+    }
+    return "";
   }
 
   // "2026년 2학기 교과과정 …" on the main page's course cards -> "2026-2학기".
@@ -682,7 +709,7 @@
     if (crumbs.length > 2 && last && !/^\d{1,2}\s*주차$/.test(last)) return last;
 
     const fromTitle = document.title
-      .replace(/\s*\|\s*강원대학교LXP\s*$/, "")
+      .replace(SITE_TITLE_SUFFIX, "")
       .trim();
     const colonIndex = fromTitle.indexOf(":");
     if (colonIndex >= 0) return fromTitle.slice(colonIndex + 1).trim();
@@ -1492,7 +1519,7 @@
       textOf(document.querySelector("#region-main h2")) ||
       textOf(document.querySelector(".page-header-headings h1")) ||
       textOf(document.querySelector("h1")) ||
-      document.title.replace(/\s*\|\s*강원대학교LXP\s*$/, "").trim()
+      document.title.replace(SITE_TITLE_SUFFIX, "").trim()
     );
   }
 
@@ -1501,7 +1528,7 @@
       textOf(document.querySelector("#region-main h2")) ||
       textOf(document.querySelector(".page-header-headings h1")) ||
       textOf(document.querySelector("h1")) ||
-      document.title.replace(/\s*\|\s*강원대학교LXP\s*$/, "").trim()
+      document.title.replace(SITE_TITLE_SUFFIX, "").trim()
     );
   }
 

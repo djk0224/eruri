@@ -1,5 +1,6 @@
 // Tab helpers: waiting for loads, injecting the diagnostic content script, messaging.
 
+import { isSupportedUrl } from "../sites.js";
 import { isTransientScriptTargetError, unwrapDiagnosticResult } from "./lib/classify.js";
 import { sleep, assertNotCancelled, untrackRunTab, cancellableSleep } from "./state.js";
 import { VOD_AUTOPLAY_TIMEOUT_MS } from "./vod.js";
@@ -75,8 +76,8 @@ export async function sendTabMessage(tabId, message) {
 export async function scanCourseFromTab(tabId, course) {
   if (typeof tabId !== "number") throw new Error("활성 탭을 찾을 수 없습니다.");
   const tab = await chrome.tabs.get(tabId);
-  if (!tab.url?.startsWith("https://eruri.kangwon.ac.kr/")) {
-    throw new Error("Eruri 페이지에서 실행하세요.");
+  if (!isSupportedUrl(tab.url)) {
+    throw new Error("이루리나 강원LRS공유대학 페이지에서 실행하세요.");
   }
   await ensureDiagnosticContentScript(tabId);
   const response = await sendTabMessage(tabId, { type: "SCAN_COURSE", course });
@@ -94,8 +95,8 @@ export async function runPageDiagnosticForTab(tabId) {
   }
 
   const tab = await chrome.tabs.get(tabId);
-  if (!tab.url?.startsWith("https://eruri.kangwon.ac.kr/")) {
-    throw new Error("Eruri 강의 페이지에서 실행하세요.");
+  if (!isSupportedUrl(tab.url)) {
+    throw new Error("이루리나 강원LRS공유대학 강의 페이지에서 실행하세요.");
   }
 
   if (tab.status !== "complete") {
