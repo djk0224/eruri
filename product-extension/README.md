@@ -1,6 +1,7 @@
 # Eruri Lecture Downloader
 
-강원대 Eruri(`eruri.kangwon.ac.kr`) 강의 영상, 한국어 자막, 스크립트, 학습자료를 주차별로 내려받는 Chrome 확장 프로그램입니다.
+강원대 Eruri(`eruri.kangwon.ac.kr`)와 강원LRS공유대학 LMS(`lms.gwlrs.ac.kr`)의 강의 영상, 한국어 자막, 스크립트, 학습자료를 주차별로 내려받는 Chrome 확장 프로그램입니다.
+두 사이트 모두 CourseMOS(Moodle) 기반이라 같은 코드로 읽고, 사이트별 주소·이름·저장 폴더는 `src/sites.js` 한 곳에 있습니다.
 
 ## 기능
 
@@ -21,7 +22,7 @@
 2. **개발자 모드**를 켭니다.
 3. **압축해제된 확장 프로그램을 로드합니다** 를 클릭합니다.
 4. `manifest.json` 이 있는 **`product-extension` 폴더**를 선택합니다.
-5. `https://eruri.kangwon.ac.kr/` 에 로그인합니다.
+5. `https://eruri.kangwon.ac.kr/` 또는 `https://lms.gwlrs.ac.kr/` 에 로그인합니다.
 6. 강의 **홈(주차 목록) 페이지**를 연 뒤 **다운로드 리스트 생성** 을 클릭합니다.
 
 배포 zip을 푼 경우, **zip을 푼 폴더**(`manifest.json`이 있는 루트)를 Load unpacked 하면 됩니다. repo 전체를 클론한 경우에는 **`product-extension` 폴더**를 선택하세요.

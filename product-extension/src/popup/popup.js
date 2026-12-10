@@ -2,9 +2,9 @@
 // the right), a filter by kind, and a dock that holds the download button, then the
 // running download, then its result.
 
+import { SITES, isSupportedUrl, siteOf, stripSiteTitle } from "../sites.js";
 import { savedVodKind, vodEntrySaved } from "../background/lib/saved-entry.js";
 
-const ERURI_HOME = "https://eruri.kangwon.ac.kr/";
 const SELECTION_KEY = "popupSelection";
 const DISMISSED_RUN_KEY = "popupDismissedRun";
 const PICKED_COURSE_KEY = "popupPickedCourse";
@@ -46,6 +46,7 @@ const ui = {
   emptyTitle: $("#emptyTitle"),
   emptyText: $("#emptyText"),
   emptyAction: $("#emptyAction"),
+  emptyActionAlt: $("#emptyActionAlt"),
   courseList: $("#courseList"),
   dock: $("#dock"),
   selectionBar: $("#selectionBar"),
@@ -82,6 +83,7 @@ ui.rescan.addEventListener("click", () => (pickedHere() ? openCourse(view.picked
 ui.backToCourses.addEventListener("click", () => pickCourse(null));
 ui.popOut.addEventListener("click", popOut);
 ui.emptyAction.addEventListener("click", onEmptyAction);
+ui.emptyActionAlt.addEventListener("click", () => openSite(SITES[1]));
 ui.exportQuizReview.addEventListener("click", () => runPageExport("EXPORT_QUIZ_REVIEW", "퀴즈 답안을 저장했어요"));
 ui.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "과제를 저장했어요"));
 ui.selectVisible.addEventListener("click", toggleVisible);
@@ -204,7 +206,7 @@ function render(state) {
   // On the main page the popup is a course picker; a course picked there shows its
   // list here too, with a way back to the picker.
   const onMain = isEruriMain(view.activeTab?.url);
-  const pickedShown = onMain && pickedHere() && courseIdOf(diagnostic?.url) === view.picked.id;
+  const pickedShown = onMain && pickedHere() && sameCourse(diagnostic?.url, view.picked.url);
   const picking = onMain && !pickedShown;
   const hasList = !picking && hasCourseList(diagnostic);
   ui.backToCourses.hidden = !onMain || picking;
@@ -273,6 +275,7 @@ function renderEmpty(hasList, diagnostic, courses) {
   ui.emptyState.classList.toggle("is-picking", picking);
   ui.courseList.hidden = !picking || !courses.length;
   ui.emptyAction.hidden = picking && courses.length > 0;
+  ui.emptyActionAlt.hidden = true;
   if (picking) {
     renderCourses(courses, diagnostic);
     ui.emptyTitle.textContent = view.opening
@@ -294,7 +297,7 @@ function renderEmpty(hasList, diagnostic, courses) {
     title = "목록을 만들고 있어요";
     text = "강좌의 주차와 항목을 읽는 중이에요.";
   } else if (!onEruri) {
-    title = "이루리에서 열어 주세요";
+    title = "이루리나 강원LRS에서 열어 주세요";
     text = "강의실 첫 화면을 띄운 채로 확장 아이콘을 누르면\n주차별 목록이 바로 만들어져요.";
   } else if (courseIdOf(url)) {
     title = "이 강좌의 목록을 만들까요?";
@@ -311,8 +314,10 @@ function renderEmpty(hasList, diagnostic, courses) {
     if (index) ui.emptyText.append(document.createElement("br"));
     ui.emptyText.append(line);
   });
-  ui.emptyAction.textContent = view.scanning ? "만드는 중…" : onEruri ? "이 페이지에서 목록 만들기" : "이루리 열기";
+  ui.emptyAction.textContent = view.scanning ? "만드는 중…" : onEruri ? "이 페이지에서 목록 만들기" : `${SITES[0].name} 열기`;
   ui.emptyAction.disabled = view.scanning;
+  ui.emptyActionAlt.hidden = onEruri || view.scanning;
+  ui.emptyActionAlt.textContent = `${SITES[1].name} 열기`;
 }
 
 // ---------------- list ----------------
@@ -721,7 +726,7 @@ async function pickCourse(course, { render: paint = true } = {}) {
 
 // A course picked on the main page, while the popup is on the main page.
 function pickedHere() {
-  return Boolean(view.picked?.id) && isEruriMain(view.activeTab?.url);
+  return Boolean(view.picked?.id) && isEruriMain(view.activeTab?.url) && sameSite(view.picked.url, view.activeTab.url);
 }
 
 // Lists older than this are rebuilt when their course is picked again.
@@ -732,15 +737,19 @@ function isFresh(diagnostic) {
 
 async function onEmptyAction() {
   if (!isEruri(view.activeTab?.url)) {
-    if (IN_WINDOW && view.activeTab?.id) {
-      await chrome.tabs.update(view.activeTab.id, { url: ERURI_HOME, active: true });
-      return;
-    }
-    await chrome.tabs.create({ url: ERURI_HOME });
-    window.close();
+    await openSite(SITES[0]);
     return;
   }
   scanCurrentPage();
+}
+
+async function openSite(site) {
+  if (IN_WINDOW && view.activeTab?.id) {
+    await chrome.tabs.update(view.activeTab.id, { url: site.home, active: true });
+    return;
+  }
+  await chrome.tabs.create({ url: site.home });
+  window.close();
 }
 
 async function scanCurrentPage({ quiet = false } = {}) {
@@ -749,7 +758,7 @@ async function scanCurrentPage({ quiet = false } = {}) {
   if (view.state) render(view.state);
   try {
     const tab = await targetTab();
-    if (!tab?.id) throw new Error(IN_WINDOW ? "이 창이 따라가던 탭이 닫혔어요. 창을 닫고 이루리에서 다시 열어 주세요." : "지금 탭을 찾지 못했어요.");
+    if (!tab?.id) throw new Error(IN_WINDOW ? "이 창이 따라가던 탭이 닫혔어요. 창을 닫고 강의실에서 다시 열어 주세요." : "지금 탭을 찾지 못했어요.");
     view.activeTab = tab;
     await sendMessage({ type: "RUN_PAGE_DIAGNOSTIC", payload: { tabId: tab.id } });
     view.scanning = false;
@@ -865,7 +874,7 @@ function placeToast() {
 function friendlyError(error) {
   const message = `${error?.message || error || ""}`;
   if (/Receiving end does not exist|Could not establish connection/i.test(message)) {
-    return "페이지와 연결하지 못했어요. 이루리 페이지를 새로고침한 뒤 다시 시도해 주세요.";
+    return "페이지와 연결하지 못했어요. 강의실 페이지를 새로고침한 뒤 다시 시도해 주세요.";
   }
   if (/native messaging host not found|Access to the specified native messaging host is forbidden/i.test(message)) {
     return "다운로드 도우미가 설치되어 있지 않아요. 설치 안내를 따라 도우미를 설치해 주세요.";
@@ -879,7 +888,7 @@ function friendlyError(error) {
     return "다운로드 도우미가 예전 버전이에요. 최신 도우미로 다시 설치해 주세요.";
   }
   if (/Cannot access|chrome:\/\//i.test(message)) {
-    return "이 페이지에서는 쓸 수 없어요. 이루리 강의실을 열어 주세요.";
+    return "이 페이지에서는 쓸 수 없어요. 이루리나 강원LRS 강의실을 열어 주세요.";
   }
   return message || "알 수 없는 오류가 났어요.";
 }
@@ -919,11 +928,11 @@ function formatDay(time) {
   return Number.isNaN(date.getTime()) ? "" : `${date.getMonth() + 1}월 ${date.getDate()}일`;
 }
 
-// The Eruri main page (dashboard), where the popup offers the enrolled courses.
+// A site's main page (dashboard), where the popup offers the enrolled courses.
 function isEruriMain(url) {
   try {
     const parsed = new URL(url);
-    return parsed.hostname === "eruri.kangwon.ac.kr" && ["/", "/index.php", "/my/", "/my/index.php"].includes(parsed.pathname);
+    return isSupportedUrl(url) && ["/", "/index.php", "/my/", "/my/index.php"].includes(parsed.pathname);
   } catch {
     return false;
   }
@@ -953,16 +962,15 @@ function listKeyOf(diagnostic) {
 }
 
 function courseNameOf(diagnostic) {
-  return (diagnostic?.title || "")
+  return stripSiteTitle(diagnostic?.title || "")
     .replace(/^강좌:\s*/, "")
-    .replace(/\s*\|\s*강원대학교LXP\s*$/, "")
     .trim() || "강좌";
 }
 
 function courseIdOf(url) {
   try {
     const parsed = new URL(url);
-    if (parsed.hostname !== "eruri.kangwon.ac.kr" || parsed.pathname !== "/course/view.php") return "";
+    if (!isSupportedUrl(url) || parsed.pathname !== "/course/view.php") return "";
     return parsed.searchParams.get("id") || "";
   } catch {
     return "";
@@ -971,15 +979,15 @@ function courseIdOf(url) {
 
 function sameCourse(a, b) {
   const id = courseIdOf(a);
-  return Boolean(id) && id === courseIdOf(b);
+  return Boolean(id) && id === courseIdOf(b) && sameSite(a, b);
+}
+
+function sameSite(a, b) {
+  return Boolean(siteOf(a)) && siteOf(a) === siteOf(b);
 }
 
 function isEruri(url) {
-  try {
-    return new URL(url).hostname === "eruri.kangwon.ac.kr";
-  } catch {
-    return false;
-  }
+  return isSupportedUrl(url);
 }
 
 function kindOf(type) {

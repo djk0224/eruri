@@ -1,5 +1,6 @@
 // One-off JSON/markdown exports triggered from the popup.
 
+import { siteHomeFor } from "../sites.js";
 import { isKoreanSubtitleUrl, isMediaSegmentUrl } from "./lib/classify.js";
 import {
   enrichPlannedActivity,
@@ -87,7 +88,7 @@ export async function exportDownloadPlan() {
     "",
     ...hlsUrls.map((url, index) => {
       const filename = sanitizeFilename(`${lastDiagnostic?.title || `lecture-${index + 1}`}.mp4`);
-      return `ffmpeg -headers \"Referer: https://eruri.kangwon.ac.kr/\" -i \"${url}\" -c copy \"${filename}\"`;
+      return `ffmpeg -headers \"Referer: ${siteHomeFor(lastDiagnostic?.url)}\" -i \"${url}\" -c copy \"${filename}\"`;
     })
   ];
 

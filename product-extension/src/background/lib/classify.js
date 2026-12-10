@@ -1,5 +1,6 @@
 // Pure URL/diagnostic classification helpers. No chrome.* access: unit-tested in Node.
 
+import { isSupportedUrl } from "../../sites.js";
 import { normalizeDownloadUrl } from "./paths.js";
 
 export const VIDEO_EXTENSIONS = [".mp4", ".m4v", ".webm", ".mov", ".m3u8", ".mpd"];
@@ -156,13 +157,7 @@ export function isTranscriptUrl(url) {
   return TRANSCRIPT_HINTS.some((hint) => url.includes(encodeURIComponent(hint)) || url.includes(hint));
 }
 
-export function isEruriRelated(details) {
-  const candidates = [details.initiator, details.documentUrl, details.frameUrl].filter(Boolean);
-  return candidates.some((value) => {
-    try {
-      return new URL(value).hostname === "eruri.kangwon.ac.kr";
-    } catch {
-      return false;
-    }
-  });
+// A request made by a page of one of the supported LMS sites.
+export function isSiteRelated(details) {
+  return [details.initiator, details.documentUrl, details.frameUrl].filter(Boolean).some(isSupportedUrl);
 }

@@ -1,5 +1,7 @@
 // Pure path, filename and URL helpers. No chrome.* access: unit-tested in Node.
 
+import { siteFolderFor, stripSiteTitle } from "../../sites.js";
+
 export function isPlausibleCourseWeek(week) {
   return Number.isFinite(week) && week > 0 && week <= 16;
 }
@@ -28,7 +30,8 @@ export function extractUbfileModuleId(url) {
 export function buildCsmsdocOpenUrlFromUbfileUrl(url) {
   const id = extractUbfileModuleId(url);
   if (!id) return "";
-  return `https://eruri.kangwon.ac.kr/local/csmsdoc/?id=${encodeURIComponent(id)}&tp=m&pg=ubfile`;
+  const origin = new URL(normalizeDownloadUrl(url)).origin;
+  return `${origin}/local/csmsdoc/?id=${encodeURIComponent(id)}&tp=m&pg=ubfile`;
 }
 
 export function formatWeekFolder(weekLabel) {
@@ -179,11 +182,11 @@ export function extensionFromContentType(contentType) {
   return map[normalized] || "";
 }
 
-// Everything lands under one folder in Downloads, then by term, course and week:
+// Everything lands under the site's folder in Downloads, then by term, course and week:
 //   이루리/2026-2학기/운영체제/03주차/<files>
+//   강원LRS공유대학/2026-2학기/<course>/03주차/<files>
 // One folder per week (no 동영상/학습자료 split) keeps a week's video, slides and
 // notes side by side, and the term level keeps a retaken course from merging.
-export const DOWNLOAD_ROOT = "이루리";
 
 function parseDay(value) {
   const match = String(value || "").match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
@@ -231,12 +234,14 @@ export function termLabelForDiagnostic(diagnostic) {
 }
 
 export function courseRootForDiagnostic(diagnostic) {
-  return buildCourseRoot(extractCourseName(diagnostic?.title), termLabelForDiagnostic(diagnostic));
+  return buildCourseRoot(extractCourseName(diagnostic?.title), termLabelForDiagnostic(diagnostic), diagnostic?.url);
 }
 
-export function buildCourseRoot(courseName, termLabel = "") {
+// siteUrl: any page of the course's site; it picks the top folder (Eruri by default).
+export function buildCourseRoot(courseName, termLabel = "", siteUrl = "") {
+  const root = siteFolderFor(siteUrl);
   const course = sanitizePathPart(courseName || "강의");
-  return termLabel ? `${DOWNLOAD_ROOT}/${sanitizePathPart(termLabel)}/${course}` : `${DOWNLOAD_ROOT}/${course}`;
+  return termLabel ? `${root}/${sanitizePathPart(termLabel)}/${course}` : `${root}/${course}`;
 }
 
 export function weekFolderName(week) {
@@ -251,7 +256,7 @@ export function subtitleNotePath(activity) {
 export function enrichPlannedActivity(activity, courseTitle, { termLabel = "" } = {}) {
   const courseName = sanitizePathPart(extractCourseName(courseTitle));
   const week = activity.week || inferWeekFromActivityTitle(activity.title);
-  const courseRoot = buildCourseRoot(courseName, termLabel);
+  const courseRoot = buildCourseRoot(courseName, termLabel, activity.url);
   const targetFolder = `${courseRoot}/${weekFolderName(week)}`;
   const title = sanitizePathPart(stripMaterialTitleSuffix(activity.title || activity.id || "untitled"));
   const planned = {
@@ -272,9 +277,8 @@ export function enrichPlannedActivity(activity, courseTitle, { termLabel = "" } 
 }
 
 export function extractCourseName(title) {
-  let name = (title || "강의")
+  let name = stripSiteTitle(title || "강의")
     .replace(/^강좌:\s*/, "")
-    .replace(/\s*\|\s*강원대학교LXP\s*$/, "")
     .trim();
 
   const colonIndex = name.indexOf(":");

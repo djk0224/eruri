@@ -12,7 +12,7 @@ import {
   findQuizReviewLink,
   isBinaryResponse,
   isCourseHomeDiagnostic,
-  isEruriRelated,
+  isSiteRelated,
   isKoreanSubtitleUrl,
   isMediaSegmentUrl,
   isTransientScriptTargetError,
@@ -128,10 +128,12 @@ test("isTranscriptUrl matches Korean hints encoded or raw", () => {
   assert.ok(!isTranscriptUrl("https://x/jquery.subtitle.js"));
 });
 
-test("isEruriRelated checks initiator, document and frame URLs", () => {
-  assert.ok(isEruriRelated({ initiator: "https://eruri.kangwon.ac.kr" }));
-  assert.ok(isEruriRelated({ frameUrl: "https://eruri.kangwon.ac.kr/mod/vod/view.php?id=1" }));
-  assert.ok(!isEruriRelated({ initiator: "https://evil.example", documentUrl: "not a url" }));
+test("isSiteRelated checks initiator, document and frame URLs", () => {
+  assert.ok(isSiteRelated({ initiator: "https://eruri.kangwon.ac.kr" }));
+  assert.ok(isSiteRelated({ frameUrl: "https://eruri.kangwon.ac.kr/mod/vod/view.php?id=1" }));
+  assert.ok(isSiteRelated({ documentUrl: "https://lms.gwlrs.ac.kr/mod/vod/view.php?id=1" }));
+  assert.ok(!isSiteRelated({ initiator: "https://lms.gwlrs.ac.kr.evil.example" }));
+  assert.ok(!isSiteRelated({ initiator: "https://evil.example", documentUrl: "not a url" }));
 });
 
 test("isCourseHomeDiagnostic needs the course page and a parsed week list", () => {
