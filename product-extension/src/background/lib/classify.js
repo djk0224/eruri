@@ -68,7 +68,10 @@ export function isBinaryResponse(response, options = {}) {
   return response.headers.get("content-range") != null || contentType.includes("application/pdf");
 }
 
-export function isCaptureReady(latest) {
+export function isCaptureReady(latest, { scriptOnly = false } = {}) {
+  // For the script alone the subtitle is what matters; a playing stream without a
+  // subtitle yet still ends the wait (the subtitle gets a short grace period after).
+  if (scriptOnly) return Boolean(latest.koSubtitleUrl || latest.hlsUrl);
   return Boolean(latest.hlsUrl);
 }
 

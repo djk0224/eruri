@@ -2,11 +2,15 @@
 // the right), a filter by kind, and a dock that holds the download button, then the
 // running download, then its result.
 
+import { savedVodKind, vodEntrySaved } from "../background/lib/saved-entry.js";
+
 const ERURI_HOME = "https://eruri.kangwon.ac.kr/";
 const SELECTION_KEY = "popupSelection";
 const DISMISSED_RUN_KEY = "popupDismissedRun";
 const PICKED_COURSE_KEY = "popupPickedCourse";
 const WINDOW_BOUNDS_KEY = "popupWindowBounds";
+// "영상 대신 스크립트만": videos are saved as their script note alone.
+const SCRIPT_ONLY_KEY = "popupScriptOnly";
 
 // The popup can't be taller than 600px, so it can also open as a window of its
 // own (?tab=<id>), which can be resized and follows that Eruri tab.
@@ -48,6 +52,8 @@ const ui = {
   selectedSummary: $("#selectedSummary"),
   clearSelection: $("#clearSelection"),
   runButton: $("#runSelectedDownloads"),
+  scriptOnlyOption: $("#scriptOnlyOption"),
+  scriptOnly: $("#scriptOnly"),
   dockHint: $("#dockHint"),
   dockPath: $("#dockPath"),
   openFolder: $("#openFolder"),
@@ -67,6 +73,7 @@ const view = {
   scanning: false,
   opening: "",
   picked: null,
+  scriptOnly: false,
   starting: false,
   toastTimer: null
 };
@@ -80,6 +87,7 @@ ui.exportAssign.addEventListener("click", () => runPageExport("EXPORT_ASSIGN", "
 ui.selectVisible.addEventListener("click", toggleVisible);
 ui.clearSelection.addEventListener("click", () => select(view.items.map((item) => item.url), false));
 ui.runButton.addEventListener("click", runSelectedDownloads);
+ui.scriptOnly.addEventListener("change", () => setScriptOnly(ui.scriptOnly.checked));
 ui.openFolder.addEventListener("click", () => openFolder(view.state?.courseRoot || ""));
 ui.toast.querySelector(".toast-close").addEventListener("click", hideToast);
 
@@ -91,9 +99,11 @@ async function init() {
   if (IN_WINDOW) rememberWindowBounds();
   const [tab, stored] = await Promise.all([
     targetTab(),
-    chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY, PICKED_COURSE_KEY])
+    chrome.storage.local.get([SELECTION_KEY, DISMISSED_RUN_KEY, PICKED_COURSE_KEY, SCRIPT_ONLY_KEY])
   ]);
   view.activeTab = tab;
+  view.scriptOnly = stored[SCRIPT_ONLY_KEY] === true;
+  ui.scriptOnly.checked = view.scriptOnly;
   view.dismissedRun = stored[DISMISSED_RUN_KEY] || "";
   view.picked = stored[PICKED_COURSE_KEY] || null;
 
@@ -452,12 +462,18 @@ function paintSelection() {
 
   const chosen = view.items.filter((item) => view.selected.has(item.url));
   const running = view.state?.runState?.status === "running";
+  ui.scriptOnlyOption.hidden = !view.items.some((item) => item.kind === "vod");
+  ui.scriptOnly.checked = view.scriptOnly;
+  ui.scriptOnly.disabled = running;
   ui.clearSelection.hidden = !chosen.length;
   ui.selectedSummary.replaceChildren();
   if (chosen.length) {
+    const kinds = Object.entries(countKinds(chosen)).map(
+      ([kind, n]) => `${kind === "vod" && view.scriptOnly ? "스크립트" : KINDS[kind]} ${n}`
+    );
     ui.selectedSummary.append(
       el("strong", { textContent: `${chosen.length}개` }),
-      document.createTextNode(` 선택 · ${Object.entries(countKinds(chosen)).map(([kind, n]) => `${KINDS[kind]} ${n}`).join(", ")}`)
+      document.createTextNode(` 선택 · ${kinds.join(", ")}`)
     );
   } else {
     ui.selectedSummary.textContent = "받을 항목을 골라 주세요";
@@ -485,6 +501,9 @@ function paintRunMarks(runState, savedIndex = {}) {
     const result = results.get(row.dataset.url);
     const active = !result && current && row.dataset.title === current;
     const saved = isSaved(row.dataset.url);
+    const entry = savedIndex[normalizeUrl(row.dataset.url)];
+    // In full-video mode a video saved as its script alone is not marked, but says so.
+    const scriptNote = !saved && row.dataset.kind === "vod" && savedVodKind(entry) === "script";
     const kind = result ? (result.ok === false ? "failed" : "done") : active ? "running" : saved ? "saved" : "";
     row.classList.toggle("is-saved", saved && !result && !active);
     const mark = row.querySelector(".row-state");
@@ -499,8 +518,10 @@ function paintRunMarks(runState, savedIndex = {}) {
         : kind === "failed"
           ? `받지 못했어요: ${result.error || "알 수 없는 오류"}`
           : kind === "saved"
-            ? `받아 둠 · ${formatDay(savedIndex[normalizeUrl(row.dataset.url)]?.at)}`
-            : "";
+            ? `${row.dataset.kind === "vod" && view.scriptOnly ? "스크립트 받아 둠" : "받아 둠"} · ${formatDay(entry?.at)}`
+            : scriptNote
+              ? `스크립트만 받아 둠 · ${formatDay(entry?.at)}`
+              : "";
     row.classList.toggle("is-running", Boolean(active));
   }
 }
@@ -757,7 +778,7 @@ async function runSelectedDownloads() {
   view.starting = true;
   paintSelection();
   try {
-    await sendMessage({ type: "RUN_SELECTED_DOWNLOADS", payload: { selections } });
+    await sendMessage({ type: "RUN_SELECTED_DOWNLOADS", payload: { selections, scriptOnly: view.scriptOnly } });
     hideToast();
     render(await sendMessage({ type: "GET_STATE" }));
   } catch (error) {
@@ -766,6 +787,14 @@ async function runSelectedDownloads() {
     view.starting = false;
     paintSelection();
   }
+}
+
+// Saved marks depend on the mode (a video saved as script only is not "saved" when
+// the whole video is wanted), so they are repainted with it.
+function setScriptOnly(on) {
+  view.scriptOnly = Boolean(on);
+  chrome.storage.local.set({ [SCRIPT_ONLY_KEY]: view.scriptOnly }).catch(() => null);
+  if (view.state) render(view.state);
 }
 
 async function cancelRun(control) {
@@ -865,6 +894,11 @@ function isSaved(url) {
   const entry = view.savedIndex?.[normalizeUrl(url)];
   // Assignments saved before their attachments were count as not saved yet.
   if (entry?.files?.some((path) => path.endsWith("(과제 설명).md"))) return false;
+  // A video counts only with the file the current mode saves: the .mp4, or with
+  // "스크립트만" the script note.
+  if (entry && view.items.find((item) => item.url === url)?.kind === "vod") {
+    return vodEntrySaved(entry, { scriptOnly: view.scriptOnly });
+  }
   return Boolean(entry);
 }
 
