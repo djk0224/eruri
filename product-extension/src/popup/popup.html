@@ -59,6 +59,13 @@
             <span id="selectedSummary">받을 항목을 골라 주세요</span>
             <button id="clearSelection" type="button" class="text-btn" hidden>선택 해제</button>
           </div>
+          <label id="scriptOnlyOption" class="dock-option" hidden>
+            <span class="dock-option-text">
+              <b>영상 대신 스크립트만</b>
+              <small>영상은 받지 않고 자막 글만 (자막).md로 저장해요</small>
+            </span>
+            <input id="scriptOnly" type="checkbox" class="switch" role="switch">
+          </label>
           <button id="runSelectedDownloads" type="button" class="btn primary block" disabled>받기</button>
           <div id="dockHint" class="dock-hint">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>

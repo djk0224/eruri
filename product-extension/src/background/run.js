@@ -15,6 +15,7 @@ import {
 } from "./state.js";
 import { collectVod } from "./vod.js";
 import { readSavedIndex, isAlreadySaved, recordSaved } from "./saved.js";
+import { applyRunOptions } from "./lib/saved-entry.js";
 import { isCourseHomeDiagnostic } from "./lib/classify.js";
 
 export async function startSelectedDownloads(payload) {
@@ -91,6 +92,7 @@ export async function runSelectedDownloads(payload) {
   const plan = await buildSelectedPlan(payload);
   const state = {
     status: "running",
+    scriptOnly: Boolean(payload?.scriptOnly),
     startedAt: new Date().toISOString(),
     finishedAt: null,
     total: plan.activities.length,
@@ -219,6 +221,6 @@ export async function buildSelectedPlan(payload) {
       url: lastDiagnostic.url,
       title: lastDiagnostic.title
     },
-    activities
+    activities: applyRunOptions(activities, { scriptOnly: Boolean(payload?.scriptOnly) })
   };
 }

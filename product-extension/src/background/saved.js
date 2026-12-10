@@ -2,6 +2,7 @@
 // run can skip it instead of downloading the same lecture again.
 
 import { normalizeActivityUrl } from "./lib/paths.js";
+import { mergeSavedEntry, vodFilesToCheck } from "./lib/saved-entry.js";
 import { statWithNativeHelper, openFolderWithNativeHelper } from "./native.js";
 
 const INDEX_KEY = "savedIndex";
@@ -35,12 +36,13 @@ export async function recordSaved(result) {
   const key = keyOf(result?.activity);
   if (!key || result.ok === false || result.skipped) return;
   const index = await readSavedIndex();
-  index[key] = {
+  const entry = {
     at: new Date().toISOString(),
     title: result.activity.title || "",
     folder: result.activity.targetFolder || result.basePath || "",
     ...savedFilesOf(result)
   };
+  index[key] = mergeSavedEntry(index[key], entry, { scriptOnly: Boolean(result.scriptOnly) });
   await chrome.storage.local.set({ [INDEX_KEY]: index });
 }
 
@@ -56,10 +58,14 @@ async function downloadStillThere(id) {
 
 // True when this activity's files from an earlier run are all still on disk.
 // A video is judged by its .mp4 alone, which also catches videos saved before
-// the index existed.
+// the index existed; with "스크립트만" it is judged by its script note alone, so
+// a video saved in full still gets its missing script fetched.
 export async function isAlreadySaved(activity, index) {
   const entry = index[keyOf(activity)];
-  const files = activity.type === "vod" && activity.targetBasePath ? [`${activity.targetBasePath}.mp4`] : entry?.files || [];
+  const files =
+    activity.type === "vod" && activity.targetBasePath
+      ? vodFilesToCheck(activity, { scriptOnly: Boolean(activity.scriptOnly) })
+      : entry?.files || [];
   const downloadIds = activity.type === "vod" ? [] : entry?.downloadIds || [];
   if (!files.length && !downloadIds.length) return false;
   // Assignments saved before their attachments were (no per-assignment folder

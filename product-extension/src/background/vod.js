@@ -16,7 +16,10 @@ import {
 } from "./state.js";
 import { closeRunTab, waitForTabComplete, sendTabMessage, requestAutoplay } from "./tabs.js";
 
+export const NO_SCRIPT_MESSAGE = "이 영상에는 스크립트가 없어요. 한국어 자막도 페이지 스크립트도 찾지 못했습니다.";
+
 export async function collectVod(activity) {
+  const scriptOnly = Boolean(activity.scriptOnly);
   let tab = null;
   try {
     assertNotCancelled();
@@ -29,7 +32,7 @@ export async function collectVod(activity) {
     await updateActivityProgress(activity, { label: "페이지 로딩 중", percent: PROGRESS_STAGE.PAGE_LOAD, indeterminate: true });
     await waitForTabComplete(tab.id);
 
-    const capture = await waitForStreamCapture(tab.id, activity);
+    const capture = await waitForStreamCapture(tab.id, activity, undefined, { scriptOnly });
     assertNotCancelled();
     const hlsUrl = capture.hlsUrl;
     const koSubtitleUrl = capture.koSubtitleUrl;
@@ -46,6 +49,28 @@ export async function collectVod(activity) {
     await closeRunTab(tab.id);
     tab = null;
 
+    // "스크립트만": no video, so no stream address is needed either; the script
+    // note is the whole result, and a lecture without one is a failure.
+    if (scriptOnly) {
+      const noteText = await buildVodNoteText(activity, koSubtitleUrl, transcriptText);
+      if (!noteText) throw new Error(NO_SCRIPT_MESSAGE);
+      const notePath = subtitleNotePath(activity);
+      const noteDownload = await writeTextWithNativeHelper(notePath, noteText);
+      return {
+        activity,
+        ok: true,
+        kind: "vod",
+        scriptOnly: true,
+        hlsUrl,
+        koSubtitleUrl,
+        transcriptFound: Boolean(transcriptText),
+        subtitleFound: Boolean(koSubtitleUrl),
+        files: [notePath],
+        downloads: [noteDownload],
+        finishedAt: new Date().toISOString()
+      };
+    }
+
     if (!hlsUrl) throw new Error("영상 주소를 찾지 못했습니다. 강의 페이지에서 재생이 시작되는지 확인하세요.");
 
     // The Korean subtitle goes into the .mp4 as a track; a readable copy of it
@@ -54,13 +79,7 @@ export async function collectVod(activity) {
     const files = [`${activity.targetBasePath}.mp4`];
     const downloads = [videoDownload];
 
-    let noteText = "";
-    if (koSubtitleUrl) {
-      await updateActivityProgress(activity, { label: "자막 저장 중", percent: PROGRESS_STAGE.SUBTITLE_SAVE, indeterminate: false });
-      noteText = buildSubtitleMarkdown(await fetchText(koSubtitleUrl), koSubtitleUrl, activity);
-    } else if (transcriptText) {
-      noteText = transcriptText;
-    }
+    const noteText = await buildVodNoteText(activity, koSubtitleUrl, transcriptText);
     if (noteText) {
       const notePath = subtitleNotePath(activity);
       downloads.push(await writeTextWithNativeHelper(notePath, noteText));
@@ -88,6 +107,16 @@ export async function collectVod(activity) {
   }
 }
 
+// The readable script: the Korean subtitle when the player loaded one, else the
+// transcript shown on the page, else "".
+async function buildVodNoteText(activity, koSubtitleUrl, transcriptText) {
+  if (koSubtitleUrl) {
+    await updateActivityProgress(activity, { label: "자막 저장 중", percent: PROGRESS_STAGE.SUBTITLE_SAVE, indeterminate: false });
+    return buildSubtitleMarkdown(await fetchText(koSubtitleUrl), koSubtitleUrl, activity);
+  }
+  return transcriptText || "";
+}
+
 export async function fetchText(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Text fetch failed: ${response.status}`);
@@ -102,7 +131,7 @@ export const VOD_SUBTITLE_GRACE_MS = 4000;
 
 export const VOD_AUTOPLAY_TIMEOUT_MS = 2500;
 
-export async function waitForStreamCapture(tabId, activity, maxMs = 45000) {
+export async function waitForStreamCapture(tabId, activity, maxMs = 45000, { scriptOnly = false } = {}) {
   const startedAt = Date.now();
   let latest = { hlsUrl: "", koSubtitleUrl: "", tabRequests: [] };
   let shouldReload = false;
@@ -116,14 +145,14 @@ export async function waitForStreamCapture(tabId, activity, maxMs = 45000) {
       await reloadVodTab(tabId, activity);
     }
 
-    latest = await attemptStreamCapture(tabId, activity, shouldReload, attempt);
-    if (isCaptureReady(latest)) {
+    latest = await attemptStreamCapture(tabId, activity, shouldReload, attempt, { scriptOnly });
+    if (isCaptureReady(latest, { scriptOnly })) {
       if (!latest.koSubtitleUrl) {
         latest = await waitForOptionalSubtitle(tabId, activity, latest);
       }
 
       await updateActivityProgress(activity, {
-        label: latest.koSubtitleUrl ? "스트림 URL 확인됨" : "영상만 다운로드 (자막 없음)",
+        label: captureLabel(latest, { scriptOnly }),
         percent: PROGRESS_STAGE.CAPTURE_MAX,
         indeterminate: false
       });
@@ -141,6 +170,11 @@ export async function waitForStreamCapture(tabId, activity, maxMs = 45000) {
   }
 
   return latest;
+}
+
+export function captureLabel(latest, { scriptOnly = false } = {}) {
+  if (scriptOnly) return latest.koSubtitleUrl ? "자막 주소 확인됨" : "자막 없음 · 페이지 스크립트 확인";
+  return latest.koSubtitleUrl ? "스트림 URL 확인됨" : "영상만 다운로드 (자막 없음)";
 }
 
 export async function waitForOptionalSubtitle(tabId, activity, latest) {
@@ -169,7 +203,7 @@ export async function waitForOptionalSubtitle(tabId, activity, latest) {
   return latest;
 }
 
-export async function attemptStreamCapture(tabId, activity, afterReload, attempt) {
+export async function attemptStreamCapture(tabId, activity, afterReload, attempt, { scriptOnly = false } = {}) {
   await updateActivityProgress(activity, {
     label: afterReload ? "페이지 새로고침 후 재생" : "영상 재생 대기",
     percent: PROGRESS_STAGE.AUTOPLAY,
@@ -189,7 +223,7 @@ export async function attemptStreamCapture(tabId, activity, afterReload, attempt
   while (Date.now() - pollStartedAt < VOD_POST_PLAY_CHECK_MS) {
     assertNotCancelled();
     const latest = await readCapturedStreamUrls(tabId);
-    if (isCaptureReady(latest)) return latest;
+    if (isCaptureReady(latest, { scriptOnly })) return latest;
 
     await updateActivityProgress(activity, {
       label: `스트림 URL 확인 중 (${attempt}회)`,
